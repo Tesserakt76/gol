@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gol – Changelog</title>
+<style>
+	body { font-family: system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #222; background: #fafafa; }
+	h1 { border-bottom: 2px solid #333; padding-bottom: .3rem; }
+	.version { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 1rem 1.4rem; margin: 1.5rem 0; }
+	.version h2 { margin: 0 0 .2rem; }
+	.meta { color: #666; font-size: .9rem; }
+	.tag { display: inline-block; padding: 0 .5rem; border-radius: 4px; font-size: .8rem; font-weight: 600; color: #fff; }
+	.major { background: #c0392b; } .minor { background: #2980b9; } .patch { background: #27ae60; }
+	h3 { margin: 1rem 0 .3rem; font-size: 1rem; }
+	code { background: #eee; padding: 0 .25rem; border-radius: 3px; }
+</style>
+</head>
+<body>
+<h1>gol – Changelog</h1>
+
+<div class="version">
+	<h2>0.2.0</h2>
+	<div class="meta">2026-12-19 · <span class="tag minor">Minor</span></div>
+
+	<h3>Hinzugefügt</h3>
+	<ul>
+		<li>Laden und Speichern von Mustern im RLE-Format, dem Standardformat der Life-Szene (kompatibel zu Golly, LifeViewer und den Mustersammlungen auf conwaylife.com).
+			<ul>
+				<li>Gespeichert werden die Spielversion (<code>#C gol 0.2.0</code>), die Regeln (<code>rule = B3/S23</code>) und alle besetzten Zellen (Bitmuster <code>10</code> und <code>11</code>). Die linke obere Ecke steht in <code>#R x y</code>, so landet das Muster beim Laden wieder an derselben Stelle.</li>
+				<li>Gelesen werden auch fremde RLE-Dateien: Regeln in den Schreibweisen <code>B3/S23</code>, <code>B3S23</code> und <code>23/3</code>, Positionsangaben <code>#R</code>/<code>#P</code> sowie Dateien ohne Kopfzeile. Muster ohne Positionsangabe werden mittig platziert, Muster ohne Regel laufen mit Conway (B3/S23).</li>
+				<li>Beim Laden fragt eine Sicherheitsabfrage nach, ob die bestehende Welt gelöscht werden darf (nur wenn sie nicht leer ist). Gelöscht wird erst, wenn eine gültige Datei gewählt wurde. Danach ist die Simulation pausiert und die Generation steht auf 0.</li>
+				<li>Verständliche Fehlermeldungen bei unlesbaren Dateien, ungültigem Format, nicht unterstützten Regeln oder Mustern, die größer als die Welt sind.</li>
+			</ul>
+		</li>
+		<li>Nativer Dateidialog über <code>zenity</code> (Fallback: <code>kdialog</code>). Er läuft in einem eigenen Thread, das Hauptfenster friert also nicht ein. Das zuletzt verwendete Verzeichnis wird in <code>settings.json</code> gespeichert.</li>
+		<li>Knöpfe „Muster laden“ und „Muster speichern“ (mit Symbol und Tooltip) links in der Werkzeugleiste.</li>
+		<li>Beispielmuster im Ordner <code>patterns/</code>: Gleiter, R-Pentomino, Gosper-Gleiterkanone.</li>
+		<li>Neues Paket <code>src/rle</code> (unabhängig von raylib) mit Unit-Tests (<code>odin test src/rle</code>).</li>
+	</ul>
+
+	<h3>Geändert</h3>
+	<ul>
+		<li>Textanpassungen in den Sprachdateien: Zustandsnamen im Farbfenster ohne Bitmuster, Formulierung der Geburtsregel.</li>
+		<li>Mindestbreite des Fensters auf 1280 Pixel erhöht, damit die Werkzeugleiste in allen Sprachen Platz hat.</li>
+	</ul>
+</div>
+
+<div class="version">
+	<h2>0.1.0</h2>
+	<div class="meta">2026-12-19 · <span class="tag minor">Minor</span> Erstveröffentlichung</div>
+
+	<h3>Hinzugefügt</h3>
+	<ul>
+		<li>Neues Odin-Projekt mit raylib/raygui (<code>vendor:raylib</code>), Build über <code>./build.sh</code>.</li>
+		<li>Simulationspaket <code>src/sim</code> ohne jede Rendering-Abhängigkeit:
+			<ul>
+				<li>Vier Zellzustände mit 2 Bit: tot <code>00</code>, entstehend <code>01</code>, sterbend <code>10</code>, lebend <code>11</code>. Das hohe Bit bedeutet „besetzt“.</li>
+				<li>Kompakte Speicherung: 16 Zellen pro 32-Bit-Wort, also 1.024 Wörter für 128×128 Zellen.</li>
+				<li>Endliche Welt (128×128) als Torus mit Moore-Nachbarschaft.</li>
+				<li>Zweiphasige Generationen: gerade → ungerade berechnet Geburt, Überleben und Tod und setzt die Zwischenzustände; ungerade → gerade macht aus <code>10</code> ein <code>00</code> und aus <code>01</code> ein <code>11</code>.</li>
+				<li>Bitparallele Berechnung: 64 Zellen je Durchgang über eine Belegungs-Bitebene und einen bitweisen 4-Bit-Nachbarzähler.</li>
+				<li>Unit-Tests: Vergleich mit naiver Referenzimplementierung bei mehreren Regelsätzen, Gleiter-Umlauf auf dem Torus (<code>odin test src/sim</code>).</li>
+			</ul>
+		</li>
+		<li>Rechnen und Rendern sind entkoppelt: Die Simulation läuft mit eigener Rate (Generationen/s) unabhängig von der Bildrate; gerendert wird über eine Textur mit einem Pixel pro Zelle.</li>
+		<li>Steuerung: Start/Pause, Einzelschritt, Geschwindigkeit 1–1000 Generationen/s (Start: 1), Welt leeren, zufällig füllen.</li>
+		<li>Bearbeiten mit der Maus: links Zellen setzen (<code>11</code>), rechts löschen (<code>00</code>), auch durch Ziehen (lückenlos per Bresenham-Linie).</li>
+		<li>Ansicht: Zoomen mit dem Mausrad um den Mauszeiger, Verschieben per Verschiebe-Werkzeug oder mit gedrückter mittlerer Maustaste, Gitternetz ein-/ausblendbar, Rand der Welt immer sichtbar.</li>
+		<li>Konfigurationsfenster „Regeln“: Geburts- und Überlebensregel mit Kontrollkästchen für 0–8, Knopf für Conway-Standard B3/S23.</li>
+		<li>Konfigurationsfenster „Farben“: Hintergrund und die vier Zustandsfarben per Farbwähler (Standard: weiß; weiß, hellgrau, dunkelgrau, schwarz), Knopf für Standardfarben.</li>
+		<li>Beide Fenster lassen sich an der Titelleiste verschieben.</li>
+		<li>Mehrsprachigkeit: Sprachdateien <code>lang/de.json</code>, <code>lang/en.json</code>, <code>lang/eo.json</code>; Umschalten über die Auswahlliste rechts oben; Wahl wird in <code>settings.json</code> gespeichert; Rückfall auf Englisch bei fehlenden Schlüsseln; neue Sprachen werden automatisch aus <code>lang/</code> erkannt.</li>
+		<li>Schrift DejaVu Sans (mitgeliefert unter <code>assets/fonts</code>) mit allen Zeichen, die in den Sprachdateien vorkommen, inkl. Esperanto (ĉ, ĝ, ĥ, ĵ, ŝ, ŭ).</li>
+		<li>Statusleiste mit Generation, Population, Regel, Zoom und Version.</li>
+	</ul>
+</div>
+
+</body>
+</html>
