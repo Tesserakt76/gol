@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- gol-Icon: R-Pentomino in der Zwischengeneration (gerade → ungerade).
+     Schwarz = lebend (11), dunkelgrau = sterbend (10), hellgrau = entstehend (01). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="#fafafa" stroke="#3a3a3a" stroke-width="6"/>
+  <g>
+    <!-- Zeile 1: entstehend, lebend, lebend -->
+    <rect x="40"  y="40"  width="52" height="52" rx="8" fill="#c8c8c8"/>
+    <rect x="102" y="40"  width="52" height="52" rx="8" fill="#000000"/>
+    <rect x="164" y="40"  width="52" height="52" rx="8" fill="#000000"/>
+    <!-- Zeile 2: lebend, sterbend, leer -->
+    <rect x="40"  y="102" width="52" height="52" rx="8" fill="#000000"/>
+    <rect x="102" y="102" width="52" height="52" rx="8" fill="#505050"/>
+    <rect x="164" y="102" width="52" height="52" rx="8" fill="#ededed"/>
+    <!-- Zeile 3: entstehend, lebend, leer -->
+    <rect x="40"  y="164" width="52" height="52" rx="8" fill="#c8c8c8"/>
+    <rect x="102" y="164" width="52" height="52" rx="8" fill="#000000"/>
+    <rect x="164" y="164" width="52" height="52" rx="8" fill="#ededed"/>
+  </g>
+</svg>

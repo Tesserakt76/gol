@@ -114,7 +114,8 @@ src/
   rle/              RLE-Format, ohne raylib-Abhängigkeit
   mc/               Macrocell-Format (nur Lesen), ohne raylib-Abhängigkeit
 lang/               Sprachdateien (de, en, eo)
-assets/icon.svg     App-Icon (Quelle), gerendert als assets/icon.png
+assets/icon.svg     App-Icon (Quelle, Pixel-Porträt von John H. Conway), gerendert als assets/icon.png
+assets/icon-r-pentomino.svg  früheres App-Icon (R-Pentomino)
 assets/fonts/       DejaVu Sans (mit Lizenz)
 patterns/           Beispielmuster
 changelog.html      Änderungsprotokoll
