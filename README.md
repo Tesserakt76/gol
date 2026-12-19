@@ -32,6 +32,15 @@ Die Welt ist potenziell unendlich: Sie besteht aus Kacheln von 64 × 64 Zellen, 
 
 `build.sh` baut mit `-o:speed` in den Projektstamm. Das Programm sucht `lang/` und `assets/` im Verzeichnis der ausführbaren Datei.
 
+### Im Anwendungsmenü anmelden
+
+```sh
+./install-desktop.sh            # legt ~/.local/share/applications/gol.desktop an
+./install-desktop.sh --remove   # entfernt den Eintrag wieder
+```
+
+Danach erscheint gol mit Icon im Anwendungsmenü und im Dock. Unter GNOME/Wayland ist das der einzige Weg zum Icon, weil der Desktop das Symbol, das das Fenster selbst mitbringt, dort ignoriert. Die Pfade werden absolut eingetragen. Nach dem Verschieben des Projektordners führst du das Skript deshalb einfach erneut aus.
+
 ## Tests
 
 ```sh
@@ -105,6 +114,7 @@ src/
   rle/              RLE-Format, ohne raylib-Abhängigkeit
   mc/               Macrocell-Format (nur Lesen), ohne raylib-Abhängigkeit
 lang/               Sprachdateien (de, en, eo)
+assets/icon.svg     App-Icon (Quelle), gerendert als assets/icon.png
 assets/fonts/       DejaVu Sans (mit Lizenz)
 patterns/           Beispielmuster
 changelog.html      Änderungsprotokoll

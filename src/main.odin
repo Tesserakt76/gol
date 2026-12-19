@@ -136,6 +136,11 @@ main :: proc() {
 	rl.SetExitKey(.KEY_NULL)
 
 	app_dir := string(rl.GetApplicationDirectory())
+	icon := rl.LoadImage(strings.clone_to_cstring(strings.concatenate({app_dir, "assets/icon.png"}, context.temp_allocator), context.temp_allocator))
+	if icon.data != nil {
+		rl.SetWindowIcon(icon)
+		rl.UnloadImage(icon)
+	}
 	if !i18n_load(strings.concatenate({app_dir, "lang"}, context.temp_allocator)) {
 		fmt.eprintln("No language files found in", app_dir, "lang/")
 		return

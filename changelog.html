@@ -20,6 +20,32 @@
 <h1>gol – Changelog</h1>
 
 <div class="version">
+	<h2>1.4.1</h2>
+	<div class="meta">2026-12-19 · <span class="tag patch">Patch</span></div>
+
+	<h3>Behoben</h3>
+	<ul>
+		<li>App-Icon fehlte unter GNOME/Wayland. Das Fenster läuft dort über XWayland, und GNOME ignoriert das Symbol, das das Fenster selbst mitbringt. Angezeigt wird nur das Icon einer <code>.desktop</code>-Datei, deren <code>StartupWMClass</code> zur Fensterklasse (<code>gol</code>) passt.</li>
+	</ul>
+
+	<h3>Hinzugefügt</h3>
+	<ul>
+		<li>Skript <code>install-desktop.sh</code>: legt <code>~/.local/share/applications/gol.desktop</code> an (Name, Beschreibung auf Deutsch, Englisch und Esperanto, Icon, Programmpfad, <code>StartupWMClass=gol</code>). Damit erscheint gol auch im Anwendungsmenü. <code>./install-desktop.sh --remove</code> entfernt den Eintrag wieder. Nach dem Verschieben des Projektordners muss das Skript erneut ausgeführt werden, weil die Pfade absolut eingetragen sind.</li>
+	</ul>
+</div>
+
+<div class="version">
+	<h2>1.4.0</h2>
+	<div class="meta">2026-12-19 · <span class="tag minor">Minor</span></div>
+
+	<h3>Hinzugefügt</h3>
+	<ul>
+		<li>App-Icon: das R-Pentomino in seiner ersten Zwischengeneration, gezeichnet in den Standardfarben der App. Die mittlere Zelle stirbt (dunkelgrau), links entstehen zwei neue Zellen (hellgrau), die übrigen bleiben lebend (schwarz). So zeigt das Icon alle vier Zellzustände von gol.</li>
+		<li>Quelle als <code>assets/icon.svg</code>, gerendert als <code>assets/icon.png</code> (256 × 256). Das Programm setzt es beim Start als Fenstersymbol.</li>
+	</ul>
+</div>
+
+<div class="version">
 	<h2>1.3.0</h2>
 	<div class="meta">2026-12-19 · <span class="tag minor">Minor</span></div>
 
