@@ -39,6 +39,7 @@ rule_string :: proc(r: sim.Rules, allocator := context.temp_allocator) -> string
 }
 
 // Versteht „B3/S23“, „b3/s23“, „B3S23“ und die alte Schreibweise „23/3“ (Überleben/Geburt).
+// Regeln mit B0 werden abgelehnt.
 parse_rule :: proc(s: string) -> (r: sim.Rules, ok: bool) {
 	Mode :: enum {
 		None,
@@ -70,6 +71,8 @@ parse_rule :: proc(s: string) -> (r: sim.Rules, ok: bool) {
 			return {}, false
 		}
 	}
+	// B0 ist in einer unendlichen Welt nicht darstellbar.
+	if 0 in r.birth do return {}, false
 	return r, true
 }
 

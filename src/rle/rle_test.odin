@@ -63,6 +63,10 @@ test_parse_rule :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	_, ok = parse_rule("B3/S23V")
 	testing.expect(t, !ok)
+	_, ok = parse_rule("B03/S23")
+	testing.expect(t, !ok)
+	_, ok = parse_rule("23/03")
+	testing.expect(t, !ok)
 }
 
 @(test)

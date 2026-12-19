@@ -22,7 +22,6 @@
 	"rules.survival": "Postvivo: viva ĉelo restas viva ĉe …",
 	"btn.conway": "Norma de Conway (B3/S23)",
 	"win.colors": "Koloroj",
-	"color.background": "Fono",
 	"state.dead": "morta",
 	"state.nascent": "naskota",
 	"state.dying": "mortonta",
@@ -31,8 +30,6 @@
 	"status.generation": "Generacio",
 	"status.population": "Loĝantaro",
 	"status.rule": "Regulo",
-	"status.zoom": "Zomo",
-	"status.version": "Versio",
 	"status.help": "Maldekstre: meti · Dekstre: forigi · Rulilo: zomi · Meze: movi",
 	"tip.load": "Ŝargi ŝablonon",
 	"tip.save": "Konservi ŝablonon",
@@ -50,6 +47,7 @@
 	"err.write": "La dosiero ne skribeblis.",
 	"err.format": "La dosiero ne estas valida RLE-ŝablono.",
 	"err.rule": "La regulo de la ŝablono ne estas subtenata.",
-	"err.too_large": "La ŝablono estas pli granda ol la mondo.",
-	"err.no_dialog": "Neniu dosierdialogo trovita (necesas zenity aŭ kdialog)."
+	"err.no_dialog": "Neniu dosierdialogo trovita (necesas zenity aŭ kdialog).",
+	"status.tiles": "Kaheloj",
+	"status.position": "Pozicio"
 }

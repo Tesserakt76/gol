@@ -22,7 +22,6 @@
 	"rules.survival": "Survival: living cell stays alive at …",
 	"btn.conway": "Conway default (B3/S23)",
 	"win.colors": "Colors",
-	"color.background": "Background",
 	"state.dead": "dead",
 	"state.nascent": "nascent",
 	"state.dying": "dying",
@@ -31,8 +30,6 @@
 	"status.generation": "Generation",
 	"status.population": "Population",
 	"status.rule": "Rule",
-	"status.zoom": "Zoom",
-	"status.version": "Version",
 	"status.help": "Left: place · Right: erase · Wheel: zoom · Middle: pan",
 	"tip.load": "Load pattern",
 	"tip.save": "Save pattern",
@@ -50,6 +47,7 @@
 	"err.write": "The file could not be written.",
 	"err.format": "The file is not a valid RLE pattern.",
 	"err.rule": "The pattern's rule is not supported.",
-	"err.too_large": "The pattern is larger than the world.",
-	"err.no_dialog": "No file dialog found (zenity or kdialog is required)."
+	"err.no_dialog": "No file dialog found (zenity or kdialog is required).",
+	"status.tiles": "Tiles",
+	"status.position": "Position"
 }

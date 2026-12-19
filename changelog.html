@@ -20,6 +20,45 @@
 <h1>gol – Changelog</h1>
 
 <div class="version">
+	<h2>1.0.0</h2>
+	<div class="meta">2026-12-19 · <span class="tag major">Major</span></div>
+
+	<h3>Hinzugefügt</h3>
+	<ul>
+		<li>Potenziell unendliche Welt aus Kacheln von 64 × 64 Zellen (Hashtabelle mit der Kachelkoordinate als Schlüssel). Jede Kachel speichert ihre Zellen weiterhin mit 2 Bit (256 × 32 Bit = 1 KB) plus eine Belegungsebene mit einem Bit pro Zelle.</li>
+		<li>Es werden nur Kacheln angelegt, in denen etwas lebt oder an deren Rand ein Nachbar besetzte Zellen hat, denn nur dort sind Geburten möglich. Leere Kacheln, die nicht mehr gebraucht werden, wandern in einen Pool zur Wiederverwendung.</li>
+		<li>Ruhende Kacheln werden übersprungen: Berechnet werden nur Kacheln, deren Belegung oder Nachbarschaft sich seit der letzten Berechnung geändert hat. Bei einem Regelwechsel wird alles neu berechnet.</li>
+		<li>Rendering pro Kachel: Jede sichtbare Kachel hat eine eigene 64 × 64-Textur, die nur bei Änderungen der Kachel oder der Farben neu befüllt und nach einer Weile außer Sicht freigegeben wird.</li>
+		<li>Statusleiste zeigt die Zahl der Kacheln und die Zellkoordinate unter dem Mauszeiger.</li>
+		<li>Nach dem Laden wird die Ansicht auf das Muster ausgerichtet.</li>
+		<li>Neue Tests: Vergleich mit naiver Referenz über Kachelgrenzen und negative Koordinaten hinweg, Gleiter über mehrere Kacheln samt Freigabe leerer Kacheln, Regelwechsel weckt ruhende Kacheln, B0 wird ignoriert, Bearbeiten in ungerader Generation.</li>
+	</ul>
+
+	<h3>Geändert</h3>
+	<ul>
+		<li>„Zufall“ füllt jetzt den sichtbaren Ausschnitt, höchstens 512 × 512 Zellen, statt der ganzen Welt.</li>
+		<li>Muster ohne Positionsangabe werden in der Mitte der aktuellen Ansicht platziert statt in der Mitte der Welt.</li>
+		<li>Kleinste Zoomstufe von 0,5 auf 0,25 Pixel pro Zelle verringert.</li>
+		<li>Die Farbe toter Zellen ist jetzt zugleich der Bildschirmhintergrund.</li>
+		<li>Zoom und Version stehen nicht mehr in der Statusleiste, damit Platz für Kacheln und Mausposition ist. Die Version steht weiterhin im Fenstertitel.</li>
+	</ul>
+
+	<h3>Entfernt</h3>
+	<ul>
+		<li>Die endliche Torus-Welt von 128 × 128 Zellen.</li>
+		<li>Die Geburtsregel B0: Das Kästchen „0“ bei der Geburt wird nicht mehr angeboten, die Simulation ignoriert B0, und RLE-Dateien mit B0-Regel werden mit einer Fehlermeldung abgelehnt. In einer unendlichen Welt würde mit B0 der gesamte leere Raum auf einmal lebendig.</li>
+		<li>Die Einstellung „Hintergrund“ im Farbfenster. In einer unendlichen Welt gibt es kein „außerhalb“ mehr.</li>
+		<li>Die Fehlermeldung „Muster größer als die Welt“.</li>
+	</ul>
+
+	<h3>Hinweise zum Versionssprung</h3>
+	<ul>
+		<li>Major-Version, weil sich das Weltmodell grundlegend ändert: Muster verhalten sich an früheren Torus-Rändern anders, B0-Regeln sind nicht mehr möglich, und die Schnittstelle des Pakets <code>sim</code> ist neu (<code>world_init</code> ohne Größe, <code>world_randomize</code> mit Rechteck, Kachel-API).</li>
+		<li>Gespeicherte RLE-Dateien bleiben lesbar und landen dank <code>#R</code> an derselben Position.</li>
+	</ul>
+</div>
+
+<div class="version">
 	<h2>0.2.1</h2>
 	<div class="meta">2026-12-19 · <span class="tag patch">Patch</span></div>
 

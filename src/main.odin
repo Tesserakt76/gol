@@ -9,9 +9,6 @@ import rl "vendor:raylib"
 import "rle"
 import "sim"
 
-GRID_W :: 128
-GRID_H :: 128
-
 FONT_SIZE     :: 18
 TOOLBAR_H     :: 44
 STATUSBAR_H   :: 28
@@ -19,13 +16,17 @@ TITLE_H       :: 24 // Titelleiste eines raygui-Fensters
 PAD           :: 8
 CTRL_H        :: TOOLBAR_H - 2 * PAD
 RANDOM_DENSITY :: 0.3
+RANDOM_MAX     :: 512 // größte Kantenlänge des zufällig gefüllten Bereichs
 
-ZOOM_MIN      :: 0.5
+ZOOM_MIN      :: 0.25
 ZOOM_MAX      :: 80.0
+ZOOM_START    :: 8.0
+ZOOM_FIT_MAX  :: 20.0 // beim Einpassen kleiner Muster nicht weiter hineinzoomen
 ZOOM_STEP     :: 1.15
 GRID_MIN_ZOOM :: 4.0 // darunter wird das Gitter nicht gezeichnet
 
 MAX_STEPS_PER_FRAME :: 2000
+TEXTURE_TTL         :: 120 // Bilder, nach denen eine nicht mehr sichtbare Kacheltextur freigegeben wird
 
 // Wählbare Geschwindigkeiten in Generationen pro Sekunde.
 SPEEDS := [?]f64{1, 2, 5, 10, 20, 50, 100, 200, 500, 1000}
@@ -35,14 +36,23 @@ Tool :: enum c.int {
 	Pan,
 }
 
-Colors :: struct {
-	background: rl.Color,
-	states:     [sim.State]rl.Color,
-}
+// Farben der Zellzustände. Tote Zellen füllen den ganzen leeren Raum,
+// ihre Farbe ist damit zugleich der Bildschirmhintergrund.
+Colors :: [sim.State]rl.Color
 
 DEFAULT_COLORS :: Colors {
-	background = rl.WHITE,
-	states = {.Dead = rl.WHITE, .Nascent = rl.LIGHTGRAY, .Dying = rl.DARKGRAY, .Alive = rl.BLACK},
+	.Dead    = rl.WHITE,
+	.Nascent = rl.LIGHTGRAY,
+	.Dying   = rl.DARKGRAY,
+	.Alive   = rl.BLACK,
+}
+
+// GPU-Textur einer Kachel; wird nur neu befüllt, wenn sich Kachel oder Farben ändern.
+Tile_Texture :: struct {
+	tex:         rl.Texture2D,
+	version:     u64,
+	color_epoch: u64,
+	last_used:   u64,
 }
 
 Modal :: enum {
@@ -68,12 +78,13 @@ App :: struct {
 	acc:        f64,
 
 	// Ansicht
-	cam:        rl.Camera2D,
-	show_grid:  bool,
-	tex:        rl.Texture2D,
-	pixels:     []rl.Color,
-	dirty:      bool,
-	font:       rl.Font,
+	cam:         rl.Camera2D,
+	show_grid:   bool,
+	textures:    map[[2]int]Tile_Texture,
+	pixels:      [sim.TILE_SIZE * sim.TILE_SIZE]rl.Color,
+	color_epoch: u64,
+	frame:       u64,
+	font:        rl.Font,
 
 	// Eingabe
 	tool:       Tool,
@@ -85,7 +96,7 @@ App :: struct {
 	// Konfigurationsfenster
 	rules_win:  Panel,
 	colors_win: Panel,
-	color_sel:  int, // 0 = Hintergrund, 1..4 = Zustände 00..11
+	color_sel:  sim.State,
 	lang_edit:  bool,
 	lang_rect:  rl.Rectangle,
 
@@ -117,7 +128,6 @@ main :: proc() {
 		rules     = sim.CONWAY,
 		colors    = DEFAULT_COLORS,
 		show_grid = true,
-		dirty     = true,
 		rules_win = {rect = {40, TOOLBAR_H + 20, 0, 0}},
 		colors_win = {rect = {560, TOOLBAR_H + 20, 0, 0}},
 	}
@@ -126,15 +136,12 @@ main :: proc() {
 	} else {
 		app.last_dir = strings.concatenate({app_dir, "patterns"})
 	}
-	sim.world_init(&app.world, GRID_W, GRID_H)
+	sim.world_init(&app.world)
 	defer sim.world_destroy(&app.world)
-
-	app.pixels = make([]rl.Color, GRID_W * GRID_H)
-	defer delete(app.pixels)
-	img := rl.GenImageColor(GRID_W, GRID_H, rl.WHITE)
-	app.tex = rl.LoadTextureFromImage(img)
-	rl.UnloadImage(img)
-	defer rl.UnloadTexture(app.tex)
+	defer {
+		for _, tt in app.textures do rl.UnloadTexture(tt.tex)
+		delete(app.textures)
+	}
 
 	codepoints := i18n_codepoints(context.temp_allocator)
 	font_path := strings.concatenate({app_dir, "assets/fonts/DejaVuSans.ttf"}, context.temp_allocator)
@@ -150,7 +157,7 @@ main :: proc() {
 	rl.GuiEnableTooltip()
 
 	update_window_title()
-	fit_view(&app)
+	reset_view(&app)
 	free_all(context.temp_allocator)
 
 	for !rl.WindowShouldClose() {
@@ -166,13 +173,36 @@ update_window_title :: proc() {
 	rl.SetWindowTitle(fmt.ctprintf("%s %s", tr("app.title"), VERSION))
 }
 
-// Ganze Welt mittig in den freien Bereich einpassen.
-fit_view :: proc(app: ^App) {
+// Bildschirmbereich zwischen Werkzeug- und Statusleiste
+view_area :: proc() -> rl.Rectangle {
 	sw := f32(rl.GetScreenWidth())
-	sh := f32(rl.GetScreenHeight()) - TOOLBAR_H - STATUSBAR_H
-	app.cam.zoom = 0.9 * min(sw / GRID_W, sh / GRID_H)
-	app.cam.target = {GRID_W / 2, GRID_H / 2}
-	app.cam.offset = {sw / 2, TOOLBAR_H + sh / 2}
+	sh := f32(rl.GetScreenHeight())
+	return {0, TOOLBAR_H, sw, sh - TOOLBAR_H - STATUSBAR_H}
+}
+
+// Ursprung (0, 0) mittig, Standardzoom.
+reset_view :: proc(app: ^App) {
+	a := view_area()
+	app.cam.zoom = ZOOM_START
+	app.cam.target = {0, 0}
+	app.cam.offset = {a.x + a.width / 2, a.y + a.height / 2}
+}
+
+// Rechteck [lo, hi] (Zellkoordinaten, inklusive) mittig einpassen.
+fit_view :: proc(app: ^App, lo, hi: [2]int) {
+	a := view_area()
+	size := [2]f32{f32(hi.x - lo.x + 1), f32(hi.y - lo.y + 1)}
+	app.cam.zoom = clamp(0.8 * min(a.width / size.x, a.height / size.y), ZOOM_MIN, ZOOM_FIT_MAX)
+	app.cam.target = {f32(lo.x) + size.x / 2, f32(lo.y) + size.y / 2}
+	app.cam.offset = {a.x + a.width / 2, a.y + a.height / 2}
+}
+
+// Sichtbarer Ausschnitt in Zellkoordinaten (inklusive)
+visible_cells :: proc(app: ^App) -> (lo, hi: [2]int) {
+	a := view_area()
+	tl := rl.GetScreenToWorld2D({a.x, a.y}, app.cam)
+	br := rl.GetScreenToWorld2D({a.x + a.width, a.y + a.height}, app.cam)
+	return {int(math.floor(tl.x)), int(math.floor(tl.y))}, {int(math.floor(br.x)), int(math.floor(br.y))}
 }
 
 // ---------------------------------------------------------------------------
@@ -193,7 +223,6 @@ tick :: proc(app: ^App) {
 		steps += 1
 	}
 	if steps == MAX_STEPS_PER_FRAME do app.acc = 0
-	if steps > 0 do app.dirty = true
 }
 
 // ---------------------------------------------------------------------------
@@ -309,10 +338,7 @@ paint_line :: proc(app: ^App, a, b: [2]int, s: sim.State) {
 	err := dx + dy
 	p := a
 	for {
-		if sim.in_bounds(&app.world, p.x, p.y) {
-			sim.set_cell(&app.world, p.x, p.y, s)
-			app.dirty = true
-		}
+		sim.set_cell(&app.world, p.x, p.y, s)
 		if p == b do break
 		e2 := 2 * err
 		if e2 >= dy {
@@ -330,13 +356,40 @@ paint_line :: proc(app: ^App, a, b: [2]int, s: sim.State) {
 // Rendering
 // ---------------------------------------------------------------------------
 
-update_texture :: proc(app: ^App) {
-	w := &app.world
-	for y in 0 ..< w.height {
-		row := app.pixels[y * w.width:]
-		for x in 0 ..< w.width do row[x] = app.colors.states[sim.get_cell(w, x, y)]
+// Liefert die Textur einer Kachel und befüllt sie bei Bedarf neu.
+tile_texture :: proc(app: ^App, t: ^sim.Tile) -> rl.Texture2D {
+	tt, ok := app.textures[t.key]
+	if !ok {
+		img := rl.GenImageColor(sim.TILE_SIZE, sim.TILE_SIZE, rl.BLANK)
+		tt.tex = rl.LoadTextureFromImage(img)
+		rl.UnloadImage(img)
 	}
-	rl.UpdateTexture(app.tex, raw_data(app.pixels))
+	if !ok || tt.version != t.version || tt.color_epoch != app.color_epoch {
+		// Wörter der Kachel liegen zeilenweise, je 16 Zellen à 2 Bit
+		for word, i in t.cells {
+			px := app.pixels[i * sim.CELLS_PER_WORD:][:sim.CELLS_PER_WORD]
+			for j in 0 ..< sim.CELLS_PER_WORD {
+				px[j] = app.colors[sim.State((word >> uint(j * sim.BITS_PER_CELL)) & sim.CELL_MASK)]
+			}
+		}
+		rl.UpdateTexture(tt.tex, &app.pixels)
+		tt.version, tt.color_epoch = t.version, app.color_epoch
+	}
+	tt.last_used = app.frame
+	app.textures[t.key] = tt
+	return tt.tex
+}
+
+// Texturen freigeben, deren Kachel länger nicht sichtbar war oder nicht mehr existiert.
+evict_textures :: proc(app: ^App) {
+	stale := make([dynamic][2]int, context.temp_allocator)
+	for key, tt in app.textures {
+		if app.frame - tt.last_used > TEXTURE_TTL || key not_in app.world.tiles do append(&stale, key)
+	}
+	for key in stale {
+		rl.UnloadTexture(app.textures[key].tex)
+		delete_key(&app.textures, key)
+	}
 }
 
 // Linienfarbe, die sich vom Farbton toter Zellen abhebt.
@@ -349,39 +402,43 @@ draw_world :: proc(app: ^App) {
 	rl.BeginMode2D(app.cam)
 	defer rl.EndMode2D()
 
-	full := rl.Rectangle{0, 0, GRID_W, GRID_H}
-	rl.DrawTexturePro(app.tex, full, full, {}, 0, rl.WHITE)
-
-	if app.show_grid && app.cam.zoom >= GRID_MIN_ZOOM {
-		tl := rl.GetScreenToWorld2D({0, 0}, app.cam)
-		br := rl.GetScreenToWorld2D({f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}, app.cam)
-		x0 := clamp(int(math.floor(tl.x)), 0, GRID_W)
-		x1 := clamp(int(math.ceil(br.x)), 0, GRID_W)
-		y0 := clamp(int(math.floor(tl.y)), 0, GRID_H)
-		y1 := clamp(int(math.ceil(br.y)), 0, GRID_H)
-		col := contrast_color(app.colors.states[.Dead], 40)
-		for x in x0 ..= x1 do rl.DrawLineV({f32(x), f32(y0)}, {f32(x), f32(y1)}, col)
-		for y in y0 ..= y1 do rl.DrawLineV({f32(x0), f32(y)}, {f32(x1), f32(y)}, col)
+	lo, hi := visible_cells(app)
+	tlo, thi := sim.tile_key(lo.x, lo.y), sim.tile_key(hi.x, hi.y)
+	draw_tile :: proc(app: ^App, t: ^sim.Tile) {
+		size :: f32(sim.TILE_SIZE)
+		dest := rl.Rectangle{f32(t.key.x) * size, f32(t.key.y) * size, size, size}
+		rl.DrawTexturePro(tile_texture(app, t), {0, 0, size, size}, dest, {}, 0, rl.WHITE)
+	}
+	// Je nachdem, was weniger ist: sichtbare Kachelpositionen oder vorhandene Kacheln durchgehen
+	visible := (thi.x - tlo.x + 1) * (thi.y - tlo.y + 1)
+	if visible <= sim.tile_count(&app.world) {
+		for ty in tlo.y ..= thi.y {
+			for tx in tlo.x ..= thi.x {
+				if t, ok := app.world.tiles[{tx, ty}]; ok do draw_tile(app, t)
+			}
+		}
+	} else {
+		for t in app.world.list {
+			if t.key.x >= tlo.x && t.key.x <= thi.x && t.key.y >= tlo.y && t.key.y <= thi.y do draw_tile(app, t)
+		}
 	}
 
-	// Rand der Welt, damit sie auch bei gleichen Farben erkennbar bleibt
-	border := contrast_color(app.colors.background, 120)
-	rl.DrawLineV({0, 0}, {GRID_W, 0}, border)
-	rl.DrawLineV({0, GRID_H}, {GRID_W, GRID_H}, border)
-	rl.DrawLineV({0, 0}, {0, GRID_H}, border)
-	rl.DrawLineV({GRID_W, 0}, {GRID_W, GRID_H}, border)
+	if app.show_grid && app.cam.zoom >= GRID_MIN_ZOOM {
+		col := contrast_color(app.colors[.Dead], 40)
+		x0, y0 := f32(lo.x), f32(lo.y)
+		x1, y1 := f32(hi.x + 1), f32(hi.y + 1)
+		for x in lo.x ..= hi.x + 1 do rl.DrawLineV({f32(x), y0}, {f32(x), y1}, col)
+		for y in lo.y ..= hi.y + 1 do rl.DrawLineV({x0, f32(y)}, {x1, f32(y)}, col)
+	}
 }
 
 draw :: proc(app: ^App) {
-	if app.dirty {
-		update_texture(app)
-		app.dirty = false
-	}
-
+	app.frame += 1
 	rl.BeginDrawing()
 	defer rl.EndDrawing()
-	rl.ClearBackground(app.colors.background)
+	rl.ClearBackground(app.colors[.Dead])
 	draw_world(app)
+	evict_textures(app)
 
 	blocked := app.modal != .None || app.dialog != nil
 	if app.lang_edit || blocked do rl.GuiLock()
@@ -437,7 +494,6 @@ draw_toolbar :: proc(app: ^App) {
 	if app.running do rl.GuiDisable()
 	if rl.GuiButton({x, y, w, CTRL_H}, tr("btn.step")) {
 		sim.step(&app.world, app.rules)
-		app.dirty = true
 	}
 	rl.GuiEnable()
 	x += w + 2 * PAD
@@ -469,16 +525,10 @@ draw_toolbar :: proc(app: ^App) {
 
 	// Welt leeren / zufällig füllen
 	w = button_width(app, tr("btn.clear"))
-	if rl.GuiButton({x, y, w, CTRL_H}, tr("btn.clear")) {
-		sim.world_clear(&app.world)
-		app.dirty = true
-	}
+	if rl.GuiButton({x, y, w, CTRL_H}, tr("btn.clear")) do sim.world_clear(&app.world)
 	x += w + PAD
 	w = button_width(app, tr("btn.random"))
-	if rl.GuiButton({x, y, w, CTRL_H}, tr("btn.random")) {
-		sim.world_randomize(&app.world, RANDOM_DENSITY)
-		app.dirty = true
-	}
+	if rl.GuiButton({x, y, w, CTRL_H}, tr("btn.random")) do randomize_view(app)
 	x += w + 2 * PAD
 
 	// Konfigurationsfenster
@@ -510,22 +560,24 @@ draw_language_dropdown :: proc(app: ^App) {
 draw_statusbar :: proc(app: ^App) {
 	sw := f32(rl.GetScreenWidth())
 	y := f32(rl.GetScreenHeight()) - STATUSBAR_H
+	mc := mouse_cell(app)
 	info := fmt.ctprintf(
-		"%s: %d    %s: %d    %s: %s    %s: %.1f    %s %s",
+		"%s: %d    %s: %d    %s: %d    %s: %d, %d    %s: %s",
 		tr("status.generation"), app.world.generation,
 		tr("status.population"), sim.population(&app.world),
+		tr("status.tiles"), sim.tile_count(&app.world),
+		tr("status.position"), mc.x, mc.y,
 		tr("status.rule"), rle.rule_string(app.rules),
-		tr("status.zoom"), app.cam.zoom,
-		tr("status.version"), VERSION,
 	)
-	split := min(text_width(app, info) + 3 * PAD, sw / 2)
+	split := min(text_width(app, info) + 3 * PAD, sw * 0.6)
 	rl.GuiStatusBar({0, y, split, STATUSBAR_H}, info)
 	rl.GuiStatusBar({split, y, sw - split, STATUSBAR_H}, tr("status.help"))
 }
 
-rule_row :: proc(rule: ^sim.Rule, label: cstring, x, y: f32) {
+// Kontrollkästchen für die Nachbarzahlen first..8 (Spalten bleiben über beide Regeln ausgerichtet).
+rule_row :: proc(rule: ^sim.Rule, label: cstring, x, y: f32, first: int) {
 	rl.GuiLabel({x, y, 420, 22}, label)
-	for n in 0 ..= sim.MAX_NEIGHBORS {
+	for n in first ..= sim.MAX_NEIGHBORS {
 		on := n in rule^
 		rl.GuiCheckBox({x + f32(n) * 42, y + 28, 20, 20}, fmt.ctprintf("%d", n), &on)
 		if on do rule^ += {n}
@@ -549,37 +601,31 @@ draw_rules_window :: proc(app: ^App) {
 	y := p.rect.y + TITLE_H + PAD
 	rl.GuiLabel({x, y, p.rect.width - 4 * PAD, 22}, tr("rules.hint"))
 	y += 34
-	rule_row(&app.rules.birth, tr("rules.birth"), x, y)
+	rule_row(&app.rules.birth, tr("rules.birth"), x, y, 1) // B0 wird nicht angeboten
 	y += 58
-	rule_row(&app.rules.survival, tr("rules.survival"), x, y)
+	rule_row(&app.rules.survival, tr("rules.survival"), x, y, 0)
 	y += 62
 	if rl.GuiButton({x, y, button_width(app, tr("btn.conway")), 28}, tr("btn.conway")) {
 		app.rules = sim.CONWAY
 	}
 }
 
-color_ref :: proc(app: ^App, idx: int) -> ^rl.Color {
-	if idx == 0 do return &app.colors.background
-	return &app.colors.states[sim.State(idx - 1)]
-}
-
 draw_colors_window :: proc(app: ^App) {
 	p := &app.colors_win
 	if !p.open do return
 
-	names := [5]cstring {
-		tr("color.background"),
-		tr("state.dead"),
-		tr("state.nascent"),
-		tr("state.dying"),
-		tr("state.alive"),
+	names := [sim.State]cstring {
+		.Dead    = tr("state.dead"),
+		.Nascent = tr("state.nascent"),
+		.Dying   = tr("state.dying"),
+		.Alive   = tr("state.alive"),
 	}
-	list_w := button_width(app, ..names[:])
+	list_w := button_width(app, names[.Dead], names[.Nascent], names[.Dying], names[.Alive])
 	swatch: f32 = 28
 	picker: f32 = 200
 	hue_bar: f32 = 24 // Farbtonleiste rechts neben dem Picker
 	p.rect.width = 4 * PAD + list_w + PAD + swatch + 3 * PAD + picker + hue_bar
-	p.rect.height = TITLE_H + PAD + picker + 2 * PAD + 28 + 2 * PAD
+	p.rect.height = TITLE_H + PAD + picker + 2 * PAD + 28 + 2 * PAD // Picker ist höher als die Liste
 
 	if rl.GuiWindowBox(p.rect, tr("win.colors")) == 1 {
 		p.open = false
@@ -588,27 +634,35 @@ draw_colors_window :: proc(app: ^App) {
 	x := p.rect.x + 2 * PAD
 	y := p.rect.y + TITLE_H + PAD
 
-	for name, i in names {
-		row_y := y + f32(i) * 36
-		active := app.color_sel == i
+	for name, state in names {
+		row_y := y + f32(state) * 36
+		active := app.color_sel == state
 		rl.GuiToggle({x, row_y, list_w, 28}, name, &active)
-		if active do app.color_sel = i
+		if active do app.color_sel = state
 		sw := rl.Rectangle{x + list_w + PAD, row_y, swatch, 28}
-		rl.DrawRectangleRec(sw, color_ref(app, i)^)
+		rl.DrawRectangleRec(sw, app.colors[state])
 		rl.DrawRectangleLinesEx(sw, 1, rl.GRAY)
 	}
 
-	col := color_ref(app, app.color_sel)
+	col := &app.colors[app.color_sel]
 	before := col^
 	rl.GuiColorPicker({x + list_w + PAD + swatch + 3 * PAD, y, picker, picker}, nil, col)
 	col.a = 255
-	if col^ != before do app.dirty = true
+	if col^ != before do app.color_epoch += 1
 
 	by := y + picker + 2 * PAD
 	if rl.GuiButton({x, by, button_width(app, tr("btn.default_colors")), 28}, tr("btn.default_colors")) {
 		app.colors = DEFAULT_COLORS
-		app.dirty = true
+		app.color_epoch += 1
 	}
+}
+
+// Leert die Welt und füllt den sichtbaren Ausschnitt (höchstens RANDOM_MAX × RANDOM_MAX) zufällig.
+randomize_view :: proc(app: ^App) {
+	lo, hi := visible_cells(app)
+	size := [2]int{min(hi.x - lo.x + 1, RANDOM_MAX), min(hi.y - lo.y + 1, RANDOM_MAX)}
+	start := (lo + hi) / 2 - size / 2
+	sim.world_randomize(&app.world, start.x, start.y, size.x, size.y, RANDOM_DENSITY)
 }
 
 save_settings :: proc(app: ^App) {
@@ -673,7 +727,7 @@ save_pattern :: proc(app: ^App, path: string) {
 	if !ok do show_error(app, tr("err.write"))
 }
 
-// Löscht die Welt und setzt das Muster an seine gespeicherte Position (#R) oder mittig.
+// Löscht die Welt und setzt das Muster an seine gespeicherte Position (#R) oder in die Mitte der Ansicht.
 load_pattern :: proc(app: ^App, path: string) {
 	raw := rl.LoadFileText(strings.clone_to_cstring(path, context.temp_allocator))
 	if raw == nil {
@@ -694,22 +748,16 @@ load_pattern :: proc(app: ^App, path: string) {
 	case .None:
 	}
 
-	w := &app.world
-	if p.width > w.width || p.height > w.height {
-		show_error(app, tr("err.too_large"))
-		return
+	origin := p.offset
+	if !p.has_offset {
+		lo, hi := visible_cells(app)
+		origin = (lo + hi) / 2 - {p.width, p.height} / 2
 	}
-	origin := p.has_offset ? p.offset : [2]int{(w.width - p.width) / 2, (w.height - p.height) / 2}
-	sim.world_clear(w)
-	for c in p.cells {
-		// Torus: Koordinaten außerhalb werden umgebrochen
-		x := ((origin.x + c.x) % w.width + w.width) % w.width
-		y := ((origin.y + c.y) % w.height + w.height) % w.height
-		sim.set_cell(w, x, y, .Alive)
-	}
+	sim.world_clear(&app.world)
+	for c in p.cells do sim.set_cell(&app.world, origin.x + c.x, origin.y + c.y, .Alive)
 	app.rules = p.rules
 	app.running = false
-	app.dirty = true
+	if lo, hi, ok := sim.bounds(&app.world); ok do fit_view(app, lo, hi)
 }
 
 draw_modal :: proc(app: ^App) {
