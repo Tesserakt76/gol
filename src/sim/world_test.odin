@@ -106,6 +106,19 @@ test_matches_reference :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_parallel_matches_reference :: proc(t: ^testing.T) {
+	w: World
+	world_init(&w, threads = 4)
+	defer world_destroy(&w)
+	w.parallel_min = 1 // auch kleine Welten auf Threads verteilen
+
+	world_randomize(&w, -300, -200, 600, 400, 0.3)
+	if !run_against_reference(t, &w, CONWAY, 15) do return
+	world_randomize(&w, -100, -100, 200, 200, 0.25)
+	run_against_reference(t, &w, {birth = {3, 6}, survival = {2, 3}}, 5)
+}
+
+@(test)
 test_glider_crosses_tiles :: proc(t: ^testing.T) {
 	w: World
 	world_init(&w)

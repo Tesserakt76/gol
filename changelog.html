@@ -20,6 +20,30 @@
 <h1>gol – Changelog</h1>
 
 <div class="version">
+	<h2>1.3.0</h2>
+	<div class="meta">2026-12-19 · <span class="tag minor">Minor</span></div>
+
+	<h3>Hinzugefügt</h3>
+	<ul>
+		<li>Multithreading in der Simulation (neue Datei <code>src/sim/workers.odin</code>):
+			<ul>
+				<li>Beim Anlegen der Welt starten feste Worker-Threads, standardmäßig so viele wie logische Prozessorkerne (der aufrufende Thread hilft mit). <code>world_init</code> hat dafür einen neuen, optionalen Parameter <code>threads</code>; <code>1</code> schaltet Multithreading ab.</li>
+				<li>Das Rechnen (gerade → ungerade) und das Aufräumen (ungerade → gerade) der aktiven Kacheln laufen parallel. Die Kacheln werden in Päckchen zu 16 dynamisch verteilt, synchronisiert über zwei Barrieren pro Schritt. Sperren sind nicht nötig, weil jede Kachel nur ihre eigenen Zellen schreibt und von den Nachbarn nur die Belegung liest, die im selben Durchgang niemand ändert.</li>
+				<li>Erst ab 64 aktiven Kacheln wird verteilt, darunter lohnt sich die Synchronisierung nicht.</li>
+				<li>Neuer Test: Vergleich mit der naiven Referenz bei erzwungener Verteilung auf 4 Threads.</li>
+			</ul>
+		</li>
+	</ul>
+
+	<h3>Geändert</h3>
+	<ul>
+		<li>Jede Kachel hält 8 Randbits, die angeben, in welche Richtungen besetzte Randzellen liegen. Sie werden beim (parallelen) Aufräumen und beim Bearbeiten aktualisiert. Die sequenzielle Suche nach fehlenden Nachbarkacheln prüft dadurch nur noch ein Bit statt bis zu 64 Zeilen.</li>
+		<li>Versionsnummern der Kacheln werden atomar vergeben.</li>
+		<li>Messung mit dem Waterbear auf einem Intel Core i5-6300U (2 Kerne, 4 Threads): 2,9 statt 4,5 ms pro Schritt; in der laufenden App bei 1000 Gen./s etwa 200 statt 140 Generationen pro Sekunde. Mehr als Faktor 2 ist auf 2 echten Kernen nicht möglich, Hyperthreading bringt bei dieser Rechnung kaum etwas. Auf Rechnern mit mehr Kernen skaliert die Berechnung entsprechend weiter.</li>
+	</ul>
+</div>
+
+<div class="version">
 	<h2>1.2.0</h2>
 	<div class="meta">2026-12-19 · <span class="tag minor">Minor</span></div>
 

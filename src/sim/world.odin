@@ -4,6 +4,7 @@ package sim
 import "base:intrinsics"
 import "core:math/rand"
 import "core:mem"
+import "core:sync"
 
 // Zellzustände (2 Bit). Das hohe Bit bedeutet „besetzt“.
 State :: enum u8 {
@@ -56,6 +57,8 @@ Tile :: struct {
 	version: u64, // ändert sich bei jeder Änderung der Zellen (für den Renderer)
 	changed: bool, // Belegung seit der letzten Berechnung geändert
 	active:  bool, // wird im laufenden Generationspaar berechnet
+	empty:   bool, // nach dem letzten Aufräumen leer (Kandidat zum Freigeben)
+	border:  u8, // Bit i: besetzte Randzellen in Richtung NEIGHBOR_DIRS[i]
 	index:   int, // Position in World.list
 	nb:      [8]^Tile, // Nachbarkacheln in Reihenfolge von NEIGHBOR_DIRS (nil = nicht vorhanden)
 }
@@ -71,18 +74,25 @@ World :: struct {
 	last_rules: Rules,
 	has_rules:  bool,
 	allocator:  mem.Allocator,
+	workers:    ^Workers, // nil: alles im aufrufenden Thread
+	parallel_min: int, // ab so vielen aktiven Kacheln wird auf Threads verteilt
 }
 
-world_init :: proc(w: ^World, allocator := context.allocator) {
+// threads = 0: so viele Threads wie Prozessorkerne; 1: kein Multithreading.
+// Die Welt darf nach dem Initialisieren nicht mehr im Speicher verschoben werden.
+world_init :: proc(w: ^World, allocator := context.allocator, threads := 0) {
 	w^ = {
-		tiles     = make(map[[2]int]^Tile, 64, allocator),
-		list      = make([dynamic]^Tile, allocator),
-		pool      = make([dynamic]^Tile, allocator),
-		allocator = allocator,
+		tiles        = make(map[[2]int]^Tile, 64, allocator),
+		list         = make([dynamic]^Tile, allocator),
+		pool         = make([dynamic]^Tile, allocator),
+		allocator    = allocator,
+		parallel_min = PARALLEL_MIN,
 	}
+	workers_start(w, threads)
 }
 
 world_destroy :: proc(w: ^World) {
+	workers_stop(w)
 	for t in w.list do free(t, w.allocator)
 	for t in w.pool do free(t, w.allocator)
 	delete(w.tiles)
@@ -151,6 +161,9 @@ set_cell :: proc(w: ^World, x, y: int, s: State) {
 	} else {
 		t.next[ly] &~= bit
 	}
+	any: u64
+	for row in t.occ do any |= row
+	update_border(t, any)
 	t.changed = true
 	t.version = next_version(w)
 }
@@ -258,33 +271,29 @@ tile_free :: proc(w: ^World, t: ^Tile) {
 	append(&w.pool, t)
 }
 
-// Hat die Kachel besetzte Randzellen in Richtung d (d.x, d.y ∈ {-1, 0, 1})?
+// Randbits aus der Belegung neu bestimmen; any = ODER über alle Zeilen der Belegung.
 @(private)
-border_occupied :: proc(t: ^Tile, d: [2]int) -> bool {
-	rows: u64
-	switch d.y {
-	case -1:
-		rows = t.occ[0]
-	case 1:
-		rows = t.occ[TILE_SIZE - 1]
-	case:
-		for r in t.occ do rows |= r
-	}
-	switch d.x {
-	case -1:
-		return rows & 1 != 0
-	case 1:
-		return rows >> (TILE_SIZE - 1) != 0
-	case:
-		return rows != 0
-	}
+update_border :: #force_inline proc(t: ^Tile, any: u64) {
+	LAST :: TILE_SIZE - 1
+	top, bottom := t.occ[0], t.occ[LAST]
+	b: u8
+	if top & 1 != 0 do b |= 1 << NW
+	if top != 0 do b |= 1 << N
+	if top >> LAST != 0 do b |= 1 << NE
+	if any & 1 != 0 do b |= 1 << W
+	if any >> LAST != 0 do b |= 1 << E
+	if bottom & 1 != 0 do b |= 1 << SW
+	if bottom != 0 do b |= 1 << S
+	if bottom >> LAST != 0 do b |= 1 << SE
+	t.border = b
 }
 
 // Wird die Kachel gebraucht, weil ein Nachbar besetzte Zellen an der gemeinsamen Grenze hat?
 @(private)
 tile_needed :: proc(t: ^Tile) -> bool {
-	for d, i in NEIGHBOR_DIRS {
-		if nb := t.nb[i]; nb != nil && border_occupied(nb, -d) do return true
+	for nb, i in t.nb {
+		// Der Nachbar in Richtung i schaut in Richtung 7 - i auf diese Kachel.
+		if nb != nil && nb.border & (1 << uint(7 - i)) != 0 do return true
 	}
 	return false
 }
@@ -327,7 +336,7 @@ compute :: proc(w: ^World, rules: Rules) {
 		for d, j in NEIGHBOR_DIRS {
 			if nb := t.nb[j]; nb != nil {
 				nb.active = true
-			} else if border_occupied(t, d) {
+			} else if t.border & (1 << uint(j)) != 0 {
 				tile_new(w, t.key + d).active = true
 			}
 		}
@@ -335,37 +344,32 @@ compute :: proc(w: ^World, rules: Rules) {
 
 	// 2. Nur aktive Kacheln rechnen; ruhende Kacheln liefern ohnehin dasselbe Ergebnis.
 	birth, survival := rule_list(rules.birth), rule_list(rules.survival)
-	for t in w.list do if t.active do compute_tile(w, t, &birth, &survival)
+	run_parallel(w, .Compute, active_tiles(w), &birth, &survival)
 	for t in w.list do t.changed = false
 }
 
 @(private)
+active_tiles :: proc(w: ^World) -> []^Tile {
+	active := make([dynamic]^Tile, 0, len(w.list), context.temp_allocator)
+	for t in w.list do if t.active do append(&active, t)
+	return active[:]
+}
+
+// Thread-sicher: mehrere Threads vergeben gleichzeitig Versionsnummern.
+@(private)
+next_version_atomic :: #force_inline proc(w: ^World) -> u64 {
+	return sync.atomic_add(&w.version, 1) + 1
+}
+
+@(private)
 settle :: proc(w: ^World) {
+	active := active_tiles(w)
+	run_parallel(w, .Settle, active)
+
 	candidates := make([dynamic]^Tile, context.temp_allocator)
-	for t in w.list {
-		if !t.active do continue
+	for t in active {
 		t.active = false
-		// Das niedrige Bit bestimmt den neuen Zustand: x0 → 00, x1 → 11.
-		// Zeilen, deren Belegung gleich bleibt, sind schon in dieser Form.
-		changed := false
-		any: u64
-		for y in 0 ..< TILE_SIZE {
-			lo := t.next[y]
-			any |= lo
-			if lo == t.occ[y] do continue
-			t.occ[y] = lo
-			changed = true
-			row := t.cells[y * WORDS_PER_ROW:][:WORDS_PER_ROW]
-			for i in 0 ..< WORDS_PER_ROW {
-				l := spread(u32(lo >> uint(i * 16)) & 0xFFFF)
-				row[i] = l | (l << 1)
-			}
-		}
-		if changed {
-			t.changed = true
-			t.version = next_version(w)
-		}
-		if any == 0 do append(&candidates, t)
+		if t.empty do append(&candidates, t)
 	}
 
 	// Leere Kacheln freigeben, in die hinein keine Geburt möglich ist.
@@ -377,6 +381,32 @@ settle :: proc(w: ^World) {
 		}
 		tile_free(w, t)
 	}
+}
+
+// Das niedrige Bit bestimmt den neuen Zustand: x0 → 00, x1 → 11.
+// Zeilen, deren Belegung gleich bleibt, sind schon in dieser Form.
+@(private)
+settle_tile :: proc(w: ^World, t: ^Tile) {
+	changed := false
+	any: u64
+	for y in 0 ..< TILE_SIZE {
+		lo := t.next[y]
+		any |= lo
+		if lo == t.occ[y] do continue
+		t.occ[y] = lo
+		changed = true
+		row := t.cells[y * WORDS_PER_ROW:][:WORDS_PER_ROW]
+		for i in 0 ..< WORDS_PER_ROW {
+			l := spread(u32(lo >> uint(i * 16)) & 0xFFFF)
+			row[i] = l | (l << 1)
+		}
+	}
+	if changed {
+		t.changed = true
+		t.version = next_version_atomic(w)
+		update_border(t, any)
+	}
+	t.empty = any == 0
 }
 
 @(private)
@@ -452,7 +482,7 @@ compute_tile :: proc(w: ^World, t: ^Tile, birth, survival: ^Rule_List) {
 			row[i] = spread(u32(lo >> sh) & 0xFFFF) | (spread(u32(hi >> sh) & 0xFFFF) << 1)
 		}
 	}
-	if changed do t.version = next_version(w)
+	if changed do t.version = next_version_atomic(w)
 }
 
 // Addiert eine Bitebene x (je Zelle 0 oder 1) auf den bitparallelen 4-Bit-Zähler.

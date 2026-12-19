@@ -35,7 +35,7 @@ Die Welt ist potenziell unendlich: Sie besteht aus Kacheln von 64 × 64 Zellen, 
 ## Tests
 
 ```sh
-odin test src/sim   # Simulation (naive Referenz, Gleiter über Kachelgrenzen, Regelwechsel, B0)
+odin test src/sim   # Simulation (naive Referenz, auch mit 4 Threads, Gleiter über Kachelgrenzen, Regelwechsel, B0)
 odin test src/rle   # RLE lesen und schreiben
 odin test src/mc    # Macrocell lesen
 ```
@@ -118,11 +118,13 @@ Die Kacheln liegen in einer Hashtabelle, Schlüssel ist die Kachelkoordinate. Es
 
 **Ablauf eines Generationspaars:**
 
-Jede Kachel kennt ihre 8 Nachbarn direkt über Zeiger, damit beim Rechnen nichts in der Hashtabelle nachgeschlagen werden muss.
+Jede Kachel kennt ihre 8 Nachbarn direkt über Zeiger, damit beim Rechnen nichts in der Hashtabelle nachgeschlagen werden muss. Dazu hält sie 8 Randbits, die angeben, in welche Richtungen besetzte Randzellen liegen.
 
 1. **Aktive Kacheln bestimmen:** Aktiv ist jede Kachel, deren Belegung sich seit der letzten Berechnung geändert hat, samt ihren 8 Nachbarn. Fehlende Nachbarn werden angelegt, wenn an der gemeinsamen Grenze besetzte Zellen liegen. Ruhende Kacheln liefern ohnehin dasselbe Ergebnis und werden übersprungen. Bei einem Regelwechsel werden alle Kacheln neu berechnet.
 2. **Gerade → ungerade:** Für jede aktive Kachel zählt das Programm die Nachbarn bitparallel mit einem 4-Bit-Zähler aus Bitebenen, also 64 Zellen pro Zeile in einem Durchgang. Die Randbits kommen aus den Nachbarkacheln. Zeilen ohne besetzte Zellen in der Umgebung werden übersprungen. Die neue Belegung wird pro Zeile gemerkt, und das Ergebnis wird ins 2-Bit-Format verteilt.
-3. **Ungerade → gerade:** Aus `10` wird `00`, aus `01` wird `11`. Geschrieben werden nur Zeilen, deren Belegung sich ändert. Leere Kacheln, die kein Nachbar mehr braucht, wandern in einen Pool zur Wiederverwendung.
+3. **Ungerade → gerade:** Aus `10` wird `00`, aus `01` wird `11`. Geschrieben werden nur Zeilen, deren Belegung sich ändert.
+
+Die Schritte 2 und 3 laufen ab 64 aktiven Kacheln parallel auf mehreren Threads, standardmäßig so vielen wie logische Prozessorkerne. Sperren braucht es dafür nicht: Jede Kachel schreibt nur ihre eigenen Zellen und liest von den Nachbarn nur die Belegung, die im selben Durchgang niemand ändert. Anlegen und Freigeben von Kacheln (Schritt 1 und das Ende von Schritt 3) bleiben sequenziell. Leere Kacheln, die kein Nachbar mehr braucht, wandern in einen Pool zur Wiederverwendung.
 
 Rechnen und Rendern sind getrennt: Die Simulation läuft mit eigener Rate, unabhängig von der Bildrate. Pro Bild rechnet sie höchstens 25 ms. Schafft eine große Welt die eingestellte Geschwindigkeit nicht, wird der Rückstand verworfen, damit das Fenster bedienbar bleibt. Wie gezeichnet wird, hängt vom Zoom ab:
 
