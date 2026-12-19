@@ -20,6 +20,40 @@
 <h1>gol – Changelog</h1>
 
 <div class="version">
+	<h2>1.2.0</h2>
+	<div class="meta">2026-12-19 · <span class="tag minor">Minor</span></div>
+
+	<h3>Hinzugefügt</h3>
+	<ul>
+		<li>Übersichtsdarstellung: Herauszoomen ist jetzt bis 1/1024 Pixel pro Zelle möglich, sodass auch sehr große Muster ganz auf den Bildschirm passen. Nach dem Laden wird z. B. der Waterbear (13.295 × 28.010 Zellen) vollständig eingepasst.
+			<ul>
+				<li>Unter 1 Pixel pro Zelle malt das Programm den sichtbaren Ausschnitt auf der CPU in ein einziges bildschirmgroßes Bild. Jedes Pixel zeigt den stärksten Zustand der Zellen, die darauf fallen (lebend vor sterbend vor entstehend vor tot), damit auch dünne Linien und einzelne Zellen sichtbar bleiben.</li>
+				<li>Es werden nur nicht-leere Zellen besucht. Ist eine ganze Kachel kleiner als ein Pixel, wird sie über bitweise Operationen in einem Schritt zusammengefasst.</li>
+				<li>Neu gemalt und hochgeladen wird nur, wenn sich Welt, Kamera, Farben oder Fenstergröße geändert haben.</li>
+			</ul>
+		</li>
+	</ul>
+
+	<h3>Geändert</h3>
+	<ul>
+		<li>Simulation etwa 3,4-mal schneller (Waterbear: 4,3 statt 14,9 ms pro Schritt; bei 1000 Gen./s etwa 140 statt 40 Generationen pro Sekunde):
+			<ul>
+				<li>Jede Kachel kennt ihre 8 Nachbarn direkt über Zeiger, die beim Anlegen und Freigeben gepflegt werden. Das Nachschlagen in der Hashtabelle entfällt.</li>
+				<li>Schnellweg für Zeilen ohne besetzte Zellen in der Umgebung: Sie werden ohne Zählen und ohne Schreibzugriff übersprungen.</li>
+				<li>Beim Rechnen merkt sich jede Kachel die Belegung der nächsten Generation pro Zeile. Der Schritt ungerade → gerade schreibt dadurch nur noch Zeilen, die sich wirklich ändern.</li>
+				<li>Die Regeln werden einmal pro Schritt in eine Liste der Nachbarzahlen umgewandelt.</li>
+			</ul>
+		</li>
+		<li>Ab 1 Pixel pro Zelle wird weiterhin eine Textur je Kachel verwendet.</li>
+	</ul>
+
+	<h3>Behoben</h3>
+	<ul>
+		<li>Nach „Leeren“ erhöht die Welt ihren Versionszähler, damit die Darstellung das Leeren sicher bemerkt.</li>
+	</ul>
+</div>
+
+<div class="version">
 	<h2>1.1.0</h2>
 	<div class="meta">2026-12-19 · <span class="tag minor">Minor</span></div>
 

@@ -12,7 +12,7 @@ Die Welt ist potenziell unendlich: Sie besteht aus Kacheln von 64 × 64 Zellen, 
 - **Regeln frei einstellbar:** Geburt bei 1 bis 8 Nachbarn, Überleben bei 0 bis 8 Nachbarn (Moore-Nachbarschaft). Voreingestellt ist Conways Regel B3/S23. B0, also Geburt ohne Nachbarn, wird nicht angeboten: In einer unendlichen Welt würde damit der ganze leere Raum auf einmal lebendig.
 - **Farben frei einstellbar** für jeden der vier Zustände. Die Farbe toter Zellen ist zugleich der Hintergrund.
 - **Bearbeiten mit der Maus:** Linke Taste setzt Zellen, rechte Taste löscht sie.
-- **Ansicht:** Zoomen mit dem Mausrad, Verschieben mit dem Verschiebe-Werkzeug oder mit gedrückter mittlerer Maustaste. Das Gitternetz lässt sich ein- und ausblenden.
+- **Ansicht:** Zoomen mit dem Mausrad von 80 Pixeln bis 1/1024 Pixel pro Zelle, sodass auch sehr große Muster ganz auf den Bildschirm passen. Verschieben geht mit dem Verschiebe-Werkzeug oder mit gedrückter mittlerer Maustaste. Das Gitternetz lässt sich ein- und ausblenden.
 - **Simulation:** Start/Pause, Einzelschritt, Geschwindigkeit von 1 bis 1000 Generationen pro Sekunde, Welt leeren, sichtbaren Ausschnitt zufällig füllen (höchstens 512 × 512 Zellen).
 - **Statusleiste** mit Generation, Population, Zahl der Kacheln, Zellkoordinate unter dem Mauszeiger und aktueller Regel.
 - **Laden** von RLE- und Macrocell-Dateien (`.mc`), **Speichern** im RLE-Format. Beide sind kompatibel zu Golly, RLE auch zu LifeViewer und den Mustersammlungen auf [conwaylife.com](https://conwaylife.com/wiki/).
@@ -118,11 +118,16 @@ Die Kacheln liegen in einer Hashtabelle, Schlüssel ist die Kachelkoordinate. Es
 
 **Ablauf eines Generationspaars:**
 
-1. **Aktive Kacheln bestimmen:** Aktiv ist jede Kachel, deren Belegung sich seit der letzten Berechnung geändert hat, samt ihren 8 Nachbarn. Fehlende Nachbarn werden angelegt, wenn an der gemeinsamen Grenze besetzte Zellen liegen. Ruhende Kacheln liefern ohnehin dasselbe Ergebnis und werden übersprungen. Bei einem Regelwechsel werden alle Kacheln neu berechnet.
-2. **Gerade → ungerade:** Für jede aktive Kachel zählt das Programm die Nachbarn bitparallel mit einem 4-Bit-Zähler aus Bitebenen, also 64 Zellen pro Zeile in einem Durchgang. Die Randbits kommen aus den Nachbarkacheln. Das Ergebnis wird ins 2-Bit-Format verteilt.
-3. **Ungerade → gerade:** Aus `10` wird `00`, aus `01` wird `11`, und die Belegungsebene wird aktualisiert. Leere Kacheln, die kein Nachbar mehr braucht, wandern in einen Pool zur Wiederverwendung.
+Jede Kachel kennt ihre 8 Nachbarn direkt über Zeiger, damit beim Rechnen nichts in der Hashtabelle nachgeschlagen werden muss.
 
-Rechnen und Rendern sind getrennt: Die Simulation läuft mit eigener Rate, unabhängig von der Bildrate. Pro Bild rechnet sie höchstens 25 ms. Schafft eine große Welt die eingestellte Geschwindigkeit nicht, wird der Rückstand verworfen, damit das Fenster bedienbar bleibt. Gezeichnet wird jede sichtbare Kachel als eigene 64 × 64-Textur. Eine Textur wird nur neu befüllt, wenn sich die Kachel oder die Farben geändert haben, und nach einer Weile außer Sicht wieder freigegeben.
+1. **Aktive Kacheln bestimmen:** Aktiv ist jede Kachel, deren Belegung sich seit der letzten Berechnung geändert hat, samt ihren 8 Nachbarn. Fehlende Nachbarn werden angelegt, wenn an der gemeinsamen Grenze besetzte Zellen liegen. Ruhende Kacheln liefern ohnehin dasselbe Ergebnis und werden übersprungen. Bei einem Regelwechsel werden alle Kacheln neu berechnet.
+2. **Gerade → ungerade:** Für jede aktive Kachel zählt das Programm die Nachbarn bitparallel mit einem 4-Bit-Zähler aus Bitebenen, also 64 Zellen pro Zeile in einem Durchgang. Die Randbits kommen aus den Nachbarkacheln. Zeilen ohne besetzte Zellen in der Umgebung werden übersprungen. Die neue Belegung wird pro Zeile gemerkt, und das Ergebnis wird ins 2-Bit-Format verteilt.
+3. **Ungerade → gerade:** Aus `10` wird `00`, aus `01` wird `11`. Geschrieben werden nur Zeilen, deren Belegung sich ändert. Leere Kacheln, die kein Nachbar mehr braucht, wandern in einen Pool zur Wiederverwendung.
+
+Rechnen und Rendern sind getrennt: Die Simulation läuft mit eigener Rate, unabhängig von der Bildrate. Pro Bild rechnet sie höchstens 25 ms. Schafft eine große Welt die eingestellte Geschwindigkeit nicht, wird der Rückstand verworfen, damit das Fenster bedienbar bleibt. Wie gezeichnet wird, hängt vom Zoom ab:
+
+- **Ab 1 Pixel pro Zelle** ist jede sichtbare Kachel eine eigene 64 × 64-Textur. Sie wird nur neu befüllt, wenn sich die Kachel oder die Farben geändert haben, und nach einer Weile außer Sicht wieder freigegeben.
+- **Darunter** malt das Programm den sichtbaren Ausschnitt auf der CPU in ein einziges bildschirmgroßes Bild. Jedes Pixel zeigt den stärksten Zustand der Zellen, die darauf fallen (lebend vor sterbend vor entstehend), damit auch dünne Muster sichtbar bleiben. Neu gemalt wird nur, wenn sich Welt, Kamera oder Farben geändert haben.
 
 ## Neue Sprache hinzufügen
 

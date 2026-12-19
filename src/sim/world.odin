@@ -44,16 +44,20 @@ CONWAY :: Rules {
 	survival = {2, 3},
 }
 
+// Richtung i und 7 - i sind jeweils entgegengesetzt.
 NEIGHBOR_DIRS :: [8][2]int{{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}}
+NW, N, NE, W, E, SW, S, SE :: 0, 1, 2, 3, 4, 5, 6, 7
 
 Tile :: struct {
 	key:     [2]int, // Kachelkoordinate (Zellkoordinate >> TILE_SHIFT)
 	cells:   [TILE_SIZE * WORDS_PER_ROW]u32,
 	occ:     [TILE_SIZE]u64, // Belegungsebene (hohe Bits), immer aktuell
+	next:    [TILE_SIZE]u64, // niedrige Bits = Belegung der nächsten geraden Generation (gültig in ungeraden Generationen)
 	version: u64, // ändert sich bei jeder Änderung der Zellen (für den Renderer)
 	changed: bool, // Belegung seit der letzten Berechnung geändert
 	active:  bool, // wird im laufenden Generationspaar berechnet
 	index:   int, // Position in World.list
+	nb:      [8]^Tile, // Nachbarkacheln in Reihenfolge von NEIGHBOR_DIRS (nil = nicht vorhanden)
 }
 
 // Unendliche Welt aus Kacheln. Es existieren nur Kacheln, in denen etwas lebt
@@ -92,6 +96,7 @@ world_clear :: proc(w: ^World) {
 	clear(&w.list)
 	clear(&w.tiles)
 	w.generation = 0
+	w.version += 1 // Renderer soll das Leeren bemerken
 }
 
 // Leert die Welt und füllt das Rechteck zufällig mit lebenden Zellen (Dichte 0..1).
@@ -140,6 +145,11 @@ set_cell :: proc(w: ^World, x, y: int, s: State) {
 		t.occ[ly] |= bit
 	} else {
 		t.occ[ly] &~= bit
+	}
+	if u8(s) & 0b01 != 0 {
+		t.next[ly] |= bit
+	} else {
+		t.next[ly] &~= bit
 	}
 	t.changed = true
 	t.version = next_version(w)
@@ -227,25 +237,25 @@ tile_new :: proc(w: ^World, key: [2]int) -> ^Tile {
 	t.version = next_version(w)
 	append(&w.list, t)
 	w.tiles[key] = t
+	for d, i in NEIGHBOR_DIRS {
+		if nb, ok := w.tiles[key + d]; ok {
+			t.nb[i] = nb
+			nb.nb[7 - i] = t
+		}
+	}
 	return t
 }
 
 @(private)
 tile_free :: proc(w: ^World, t: ^Tile) {
 	delete_key(&w.tiles, t.key)
+	for nb, i in t.nb do if nb != nil do nb.nb[7 - i] = nil
 	last := pop(&w.list)
 	if last != t {
 		w.list[t.index] = last
 		last.index = t.index
 	}
 	append(&w.pool, t)
-}
-
-@(private)
-tile_empty :: proc(t: ^Tile) -> bool {
-	any: u64
-	for row in t.occ do any |= row
-	return any == 0
 }
 
 // Hat die Kachel besetzte Randzellen in Richtung d (d.x, d.y ∈ {-1, 0, 1})?
@@ -272,11 +282,29 @@ border_occupied :: proc(t: ^Tile, d: [2]int) -> bool {
 
 // Wird die Kachel gebraucht, weil ein Nachbar besetzte Zellen an der gemeinsamen Grenze hat?
 @(private)
-tile_needed :: proc(w: ^World, t: ^Tile) -> bool {
-	for d in NEIGHBOR_DIRS {
-		if nb, ok := w.tiles[t.key + d]; ok && border_occupied(nb, -d) do return true
+tile_needed :: proc(t: ^Tile) -> bool {
+	for d, i in NEIGHBOR_DIRS {
+		if nb := t.nb[i]; nb != nil && border_occupied(nb, -d) do return true
 	}
 	return false
+}
+
+// Regel als Liste der Nachbarzahlen, damit nicht in jeder Zeile alle Zahlen 0..8 geprüft werden.
+@(private)
+Rule_List :: struct {
+	n:   int,
+	nums: [MAX_NEIGHBORS + 1]int,
+}
+
+@(private)
+rule_list :: proc(r: Rule) -> (l: Rule_List) {
+	for n in 0 ..= MAX_NEIGHBORS {
+		if n in r {
+			l.nums[l.n] = n
+			l.n += 1
+		}
+	}
+	return
 }
 
 @(private)
@@ -296,8 +324,8 @@ compute :: proc(w: ^World, rules: Rules) {
 		t := w.list[i]
 		if !t.changed do continue
 		t.active = true
-		for d in NEIGHBOR_DIRS {
-			if nb, ok := w.tiles[t.key + d]; ok {
+		for d, j in NEIGHBOR_DIRS {
+			if nb := t.nb[j]; nb != nil {
 				nb.active = true
 			} else if border_occupied(t, d) {
 				tile_new(w, t.key + d).active = true
@@ -306,7 +334,8 @@ compute :: proc(w: ^World, rules: Rules) {
 	}
 
 	// 2. Nur aktive Kacheln rechnen; ruhende Kacheln liefern ohnehin dasselbe Ergebnis.
-	for t in w.list do if t.active do compute_tile(w, t, rules)
+	birth, survival := rule_list(rules.birth), rule_list(rules.survival)
+	for t in w.list do if t.active do compute_tile(w, t, &birth, &survival)
 	for t in w.list do t.changed = false
 }
 
@@ -317,38 +346,34 @@ settle :: proc(w: ^World) {
 		if !t.active do continue
 		t.active = false
 		// Das niedrige Bit bestimmt den neuen Zustand: x0 → 00, x1 → 11.
+		// Zeilen, deren Belegung gleich bleibt, sind schon in dieser Form.
 		changed := false
-		for &c in t.cells {
-			lo := c & LO_BITS
-			s := lo | (lo << 1)
-			if s != c {
-				c = s
-				changed = true
+		any: u64
+		for y in 0 ..< TILE_SIZE {
+			lo := t.next[y]
+			any |= lo
+			if lo == t.occ[y] do continue
+			t.occ[y] = lo
+			changed = true
+			row := t.cells[y * WORDS_PER_ROW:][:WORDS_PER_ROW]
+			for i in 0 ..< WORDS_PER_ROW {
+				l := spread(u32(lo >> uint(i * 16)) & 0xFFFF)
+				row[i] = l | (l << 1)
 			}
 		}
 		if changed {
 			t.changed = true
 			t.version = next_version(w)
-			for y in 0 ..< TILE_SIZE {
-				b := y * WORDS_PER_ROW
-				t.occ[y] =
-					u64(compress_hi(t.cells[b + 0])) |
-					u64(compress_hi(t.cells[b + 1])) << 16 |
-					u64(compress_hi(t.cells[b + 2])) << 32 |
-					u64(compress_hi(t.cells[b + 3])) << 48
-			}
 		}
-		if tile_empty(t) do append(&candidates, t)
+		if any == 0 do append(&candidates, t)
 	}
 
 	// Leere Kacheln freigeben, in die hinein keine Geburt möglich ist.
 	for t in candidates {
-		if tile_needed(w, t) do continue
+		if tile_needed(t) do continue
 		if t.changed {
 			// Die Nachbarn haben Nachbarzellen verloren und müssen neu rechnen.
-			for d in NEIGHBOR_DIRS {
-				if nb, ok := w.tiles[t.key + d]; ok do nb.changed = true
-			}
+			for nb in t.nb do if nb != nil do nb.changed = true
 		}
 		tile_free(w, t)
 	}
@@ -358,23 +383,21 @@ settle :: proc(w: ^World) {
 ZERO_ROWS: [TILE_SIZE]u64
 
 @(private)
-neighbor_occ :: #force_inline proc(w: ^World, key: [2]int) -> ^[TILE_SIZE]u64 {
-	if t, ok := w.tiles[key]; ok do return &t.occ
-	return &ZERO_ROWS
+neighbor_occ :: #force_inline proc(t: ^Tile) -> ^[TILE_SIZE]u64 {
+	return t != nil ? &t.occ : &ZERO_ROWS
 }
 
 // Zählt die Nachbarn bitparallel (64 Zellen je Zeile) und schreibt die Zwischenzustände.
 @(private)
-compute_tile :: proc(w: ^World, t: ^Tile, rules: Rules) {
-	k := t.key
-	nw := neighbor_occ(w, k + {-1, -1})
-	no := neighbor_occ(w, k + {0, -1})
-	ne := neighbor_occ(w, k + {1, -1})
-	we := neighbor_occ(w, k + {-1, 0})
-	ea := neighbor_occ(w, k + {1, 0})
-	sw := neighbor_occ(w, k + {-1, 1})
-	so := neighbor_occ(w, k + {0, 1})
-	se := neighbor_occ(w, k + {1, 1})
+compute_tile :: proc(w: ^World, t: ^Tile, birth, survival: ^Rule_List) {
+	nw := neighbor_occ(t.nb[NW])
+	no := neighbor_occ(t.nb[N])
+	ne := neighbor_occ(t.nb[NE])
+	we := neighbor_occ(t.nb[W])
+	ea := neighbor_occ(t.nb[E])
+	sw := neighbor_occ(t.nb[SW])
+	so := neighbor_occ(t.nb[S])
+	se := neighbor_occ(t.nb[SE])
 	LAST :: TILE_SIZE - 1
 
 	changed := false
@@ -394,6 +417,13 @@ compute_tile :: proc(w: ^World, t: ^Tile, rules: Rules) {
 		}
 		mid, mid_l, mid_r := t.occ[y], we[y], ea[y]
 
+		// Schnellweg: Ohne besetzte Zellen in der Umgebung hat jede Zelle 0 Nachbarn und
+		// (ohne B0) bleibt die Zeile leer; ihre Zellen sind bereits alle 00.
+		if up | mid | dn == 0 && ((up_l | mid_l | dn_l) >> 63) == 0 && ((up_r | mid_r | dn_r) & 1) == 0 {
+			t.next[y] = 0
+			continue
+		}
+
 		// 4-Bit-Zähler als Bitebenen c0..c3
 		c0, c1, c2, c3: u64
 		add(&c0, &c1, &c2, &c3, shift_left(up, up_l))
@@ -405,22 +435,21 @@ compute_tile :: proc(w: ^World, t: ^Tile, rules: Rules) {
 		add(&c0, &c1, &c2, &c3, dn)
 		add(&c0, &c1, &c2, &c3, shift_right(dn, dn_r))
 
-		born := match_rule(rules.birth, c0, c1, c2, c3)
-		stay := match_rule(rules.survival, c0, c1, c2, c3)
+		born := match_rule(birth, c0, c1, c2, c3)
+		stay := match_rule(survival, c0, c1, c2, c3)
 
 		// hohes Bit bleibt (besetzt bleibt besetzt bis zum nächsten Schritt),
 		// niedriges Bit: besetzt → überlebt?, leer → wird geboren?
 		hi := mid
 		lo := (mid & stay) | (~mid & born)
+		t.next[y] = lo
+		if lo == hi do continue // keine Änderung: Zeile steht schon als 00/11 da
 
+		changed = true
 		row := t.cells[y * WORDS_PER_ROW:][:WORDS_PER_ROW]
 		for i in 0 ..< WORDS_PER_ROW {
 			sh := uint(i * 16)
-			word := spread(u32(lo >> sh) & 0xFFFF) | (spread(u32(hi >> sh) & 0xFFFF) << 1)
-			if word != row[i] {
-				row[i] = word
-				changed = true
-			}
+			row[i] = spread(u32(lo >> sh) & 0xFFFF) | (spread(u32(hi >> sh) & 0xFFFF) << 1)
 		}
 	}
 	if changed do t.version = next_version(w)
@@ -451,10 +480,9 @@ shift_right :: #force_inline proc(row, right: u64) -> u64 {
 
 // Liefert eine Maske aller Zellen, deren Nachbarzahl in der Regel enthalten ist.
 @(private)
-match_rule :: #force_inline proc(rule: Rule, c0, c1, c2, c3: u64) -> u64 {
+match_rule :: #force_inline proc(rule: ^Rule_List, c0, c1, c2, c3: u64) -> u64 {
 	m: u64
-	for n in 0 ..= MAX_NEIGHBORS {
-		if n not_in rule do continue
+	for n in rule.nums[:rule.n] {
 		e := (n & 1 != 0 ? c0 : ~c0)
 		e &= (n & 2 != 0 ? c1 : ~c1)
 		e &= (n & 4 != 0 ? c2 : ~c2)
@@ -464,18 +492,7 @@ match_rule :: #force_inline proc(rule: Rule, c0, c1, c2, c3: u64) -> u64 {
 	return m
 }
 
-// Hohe Bits der 16 Zellen eines Worts zu 16 aufeinanderfolgenden Bits zusammenziehen.
-@(private)
-compress_hi :: #force_inline proc(word: u32) -> u32 {
-	x := (word >> 1) & LO_BITS
-	x = (x | (x >> 1)) & 0x3333_3333
-	x = (x | (x >> 2)) & 0x0F0F_0F0F
-	x = (x | (x >> 4)) & 0x00FF_00FF
-	x = (x | (x >> 8)) & 0x0000_FFFF
-	return x
-}
-
-// Umkehrung: 16 Bits auf jede zweite Bitposition verteilen.
+// 16 Bits auf jede zweite Bitposition verteilen (Bit i → Bit 2i).
 @(private)
 spread :: #force_inline proc(x16: u32) -> u32 {
 	x := x16 & 0xFFFF

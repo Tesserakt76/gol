@@ -19,7 +19,7 @@ CTRL_H        :: TOOLBAR_H - 2 * PAD
 RANDOM_DENSITY :: 0.3
 RANDOM_MAX     :: 512 // größte Kantenlänge des zufällig gefüllten Bereichs
 
-ZOOM_MIN      :: 0.25
+ZOOM_MIN      :: 1.0 / 1024 // weit genug, um auch sehr große Muster ganz zu sehen
 ZOOM_MAX      :: 80.0
 ZOOM_START    :: 8.0
 ZOOM_FIT_MAX  :: 20.0 // beim Einpassen kleiner Muster nicht weiter hineinzoomen
@@ -29,6 +29,7 @@ GRID_MIN_ZOOM :: 4.0 // darunter wird das Gitter nicht gezeichnet
 MAX_STEPS_PER_FRAME :: 2000
 SIM_BUDGET          :: 0.025 // höchstens so viele Sekunden Rechenzeit pro Bild
 TEXTURE_TTL         :: 120 // Bilder, nach denen eine nicht mehr sichtbare Kacheltextur freigegeben wird
+
 MAX_LOAD_TILES      :: 200_000 // Schutz vor Mustern, die den Speicher sprengen (je Kachel etwa 1,6 KB)
 
 FILTER_OPEN :: "*.rle *.RLE *.mc *.MC"
@@ -53,12 +54,25 @@ DEFAULT_COLORS :: Colors {
 	.Alive   = rl.BLACK,
 }
 
-// GPU-Textur einer Kachel; wird nur neu befüllt, wenn sich Kachel oder Farben ändern.
+// GPU-Textur einer Kachel (Darstellung ab 1 Pixel pro Zelle); wird nur neu befüllt,
+// wenn sich Kachel oder Farben ändern.
 Tile_Texture :: struct {
 	tex:         rl.Texture2D,
 	version:     u64,
 	color_epoch: u64,
 	last_used:   u64,
+}
+
+// Übersicht unter 1 Pixel pro Zelle: ein bildschirmgroßes Bild, auf der CPU gemalt.
+Overview :: struct {
+	tex:         rl.Texture2D,
+	states:      []u8, // stärkster Zustand je Pixel
+	pixels:      []rl.Color,
+	// Stand des letzten Malens; neu gemalt wird nur bei Änderungen
+	version:     u64,
+	color_epoch: u64,
+	cam:         rl.Camera2D,
+	valid:       bool,
 }
 
 Modal :: enum {
@@ -90,6 +104,7 @@ App :: struct {
 	pixels:      [sim.TILE_SIZE * sim.TILE_SIZE]rl.Color,
 	color_epoch: u64,
 	frame:       u64,
+	overview:    Overview,
 	font:        rl.Font,
 
 	// Eingabe
@@ -147,6 +162,7 @@ main :: proc() {
 	defer {
 		for _, tt in app.textures do rl.UnloadTexture(tt.tex)
 		delete(app.textures)
+		overview_destroy(&app.overview)
 	}
 
 	codepoints := i18n_codepoints(context.temp_allocator)
@@ -392,6 +408,93 @@ tile_texture :: proc(app: ^App, t: ^sim.Tile) -> rl.Texture2D {
 	return tt.tex
 }
 
+// Stärkster Zustand einer Kachel (lebend > sterbend > entstehend > tot), bitweise über alle Wörter.
+tile_max_state :: proc(t: ^sim.Tile) -> u8 {
+	alive, dying, nascent: u32
+	for w in t.cells {
+		hi := (w >> 1) & sim.LO_BITS
+		lo := w & sim.LO_BITS
+		alive |= hi & lo
+		dying |= hi & ~lo
+		nascent |= ~hi & lo
+	}
+	switch {
+	case alive != 0:
+		return u8(sim.State.Alive)
+	case dying != 0:
+		return u8(sim.State.Dying)
+	case nascent != 0:
+		return u8(sim.State.Nascent)
+	}
+	return u8(sim.State.Dead)
+}
+
+overview_destroy :: proc(o: ^Overview) {
+	if o.tex.id != 0 do rl.UnloadTexture(o.tex)
+	delete(o.states)
+	delete(o.pixels)
+	o^ = {}
+}
+
+// Malt die sichtbaren Kacheln in ein Bild in Bildschirmauflösung. Jedes Pixel zeigt den
+// stärksten Zustand der Zellen, die darauf fallen, damit auch dünne Muster sichtbar bleiben.
+draw_overview :: proc(app: ^App, tiles: []^sim.Tile) {
+	o := &app.overview
+	a := view_area()
+	w, h := int(a.width), int(a.height)
+	if w <= 0 || h <= 0 do return
+
+	if o.tex.id == 0 || int(o.tex.width) != w || int(o.tex.height) != h {
+		overview_destroy(o)
+		img := rl.GenImageColor(c.int(w), c.int(h), rl.BLANK)
+		o.tex = rl.LoadTextureFromImage(img)
+		rl.UnloadImage(img)
+		o.states = make([]u8, w * h)
+		o.pixels = make([]rl.Color, w * h)
+	}
+
+	if !o.valid || o.version != app.world.version || o.color_epoch != app.color_epoch || o.cam != app.cam {
+		for &st in o.states do st = 0
+		origin := rl.GetScreenToWorld2D({a.x, a.y}, app.cam)
+		ox, oy := f64(origin.x), f64(origin.y)
+		zoom := f64(app.cam.zoom)
+		size :: sim.TILE_SIZE
+
+		plot :: #force_inline proc(o: ^Overview, w, h, px, py: int, st: u8) {
+			if px < 0 || py < 0 || px >= w || py >= h do return
+			p := &o.states[py * w + px]
+			p^ = max(p^, st)
+		}
+		for t in tiles {
+			bx := f64(t.key.x * size) - ox
+			by := f64(t.key.y * size) - oy
+			if zoom * size <= 1 {
+				// Ganze Kachel fällt auf ein Pixel
+				if st := tile_max_state(t); st != 0 do plot(o, w, h, int(math.floor(bx * zoom)), int(math.floor(by * zoom)), st)
+				continue
+			}
+			for word, i in t.cells {
+				if word == 0 do continue
+				ly := i / sim.WORDS_PER_ROW
+				lx := (i % sim.WORDS_PER_ROW) * sim.CELLS_PER_WORD
+				py := int(math.floor((by + f64(ly)) * zoom))
+				wd := word
+				for j in 0 ..< sim.CELLS_PER_WORD {
+					if st := u8(wd & sim.CELL_MASK); st != 0 {
+						plot(o, w, h, int(math.floor((bx + f64(lx + j)) * zoom)), py, st)
+					}
+					wd >>= sim.BITS_PER_CELL
+					if wd == 0 do break
+				}
+			}
+		}
+		for st, i in o.states do o.pixels[i] = app.colors[sim.State(st)]
+		rl.UpdateTexture(o.tex, raw_data(o.pixels))
+		o.version, o.color_epoch, o.cam, o.valid = app.world.version, app.color_epoch, app.cam, true
+	}
+	rl.DrawTexture(o.tex, c.int(a.x), c.int(a.y), rl.WHITE)
+}
+
 // Texturen freigeben, deren Kachel länger nicht sichtbar war oder nicht mehr existiert.
 evict_textures :: proc(app: ^App) {
 	stale := make([dynamic][2]int, context.temp_allocator)
@@ -411,28 +514,36 @@ contrast_color :: proc(bg: rl.Color, alpha: u8) -> rl.Color {
 }
 
 draw_world :: proc(app: ^App) {
-	rl.BeginMode2D(app.cam)
-	defer rl.EndMode2D()
-
 	lo, hi := visible_cells(app)
 	tlo, thi := sim.tile_key(lo.x, lo.y), sim.tile_key(hi.x, hi.y)
-	draw_tile :: proc(app: ^App, t: ^sim.Tile) {
-		size :: f32(sim.TILE_SIZE)
-		dest := rl.Rectangle{f32(t.key.x) * size, f32(t.key.y) * size, size, size}
-		rl.DrawTexturePro(tile_texture(app, t), {0, 0, size, size}, dest, {}, 0, rl.WHITE)
-	}
-	// Je nachdem, was weniger ist: sichtbare Kachelpositionen oder vorhandene Kacheln durchgehen
+
+	// Sichtbare Kacheln sammeln; je nachdem, was weniger ist: Kachelpositionen oder vorhandene Kacheln durchgehen
+	tiles := make([dynamic]^sim.Tile, context.temp_allocator)
 	visible := (thi.x - tlo.x + 1) * (thi.y - tlo.y + 1)
 	if visible <= sim.tile_count(&app.world) {
 		for ty in tlo.y ..= thi.y {
 			for tx in tlo.x ..= thi.x {
-				if t, ok := app.world.tiles[{tx, ty}]; ok do draw_tile(app, t)
+				if t, ok := app.world.tiles[{tx, ty}]; ok do append(&tiles, t)
 			}
 		}
 	} else {
 		for t in app.world.list {
-			if t.key.x >= tlo.x && t.key.x <= thi.x && t.key.y >= tlo.y && t.key.y <= thi.y do draw_tile(app, t)
+			if t.key.x >= tlo.x && t.key.x <= thi.x && t.key.y >= tlo.y && t.key.y <= thi.y do append(&tiles, t)
 		}
+	}
+
+	if app.cam.zoom < 1 {
+		draw_overview(app, tiles[:])
+		return
+	}
+
+	// Ab 1 Pixel pro Zelle: eine Textur je Kachel
+	rl.BeginMode2D(app.cam)
+	defer rl.EndMode2D()
+	size :: f32(sim.TILE_SIZE)
+	for t in tiles {
+		dest := rl.Rectangle{f32(t.key.x) * size, f32(t.key.y) * size, size, size}
+		rl.DrawTexturePro(tile_texture(app, t), {0, 0, size, size}, dest, {}, 0, rl.WHITE)
 	}
 
 	if app.show_grid && app.cam.zoom >= GRID_MIN_ZOOM {
