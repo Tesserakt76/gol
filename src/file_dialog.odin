@@ -23,6 +23,7 @@ File_Dialog :: struct {
 	mode:        Dialog_Mode,
 	title:       string,
 	filter_name: string,
+	filter_glob: string, // z. B. "*.rle *.mc"
 	filter_all:  string,
 	start_dir:   string,
 	path:        string,
@@ -30,11 +31,12 @@ File_Dialog :: struct {
 	thread:      ^thread.Thread,
 }
 
-file_dialog_start :: proc(mode: Dialog_Mode, title, filter_name, filter_all, start_dir: string) -> ^File_Dialog {
+file_dialog_start :: proc(mode: Dialog_Mode, title, filter_name, filter_glob, filter_all, start_dir: string) -> ^File_Dialog {
 	d := new(File_Dialog)
 	d.mode = mode
 	d.title = strings.clone(title)
 	d.filter_name = strings.clone(filter_name)
+	d.filter_glob = strings.clone(filter_glob)
 	d.filter_all = strings.clone(filter_all)
 	d.start_dir = strings.clone(start_dir)
 	d.thread = thread.create_and_start_with_poly_data(d, file_dialog_run)
@@ -49,6 +51,7 @@ file_dialog_destroy :: proc(d: ^File_Dialog) {
 	thread.destroy(d.thread)
 	delete(d.title)
 	delete(d.filter_name)
+	delete(d.filter_glob)
 	delete(d.filter_all)
 	delete(d.start_dir)
 	delete(d.path)
@@ -65,7 +68,7 @@ file_dialog_run :: proc(d: ^File_Dialog) {
 		"--file-selection",
 		strings.concatenate({"--title=", d.title}, a),
 		strings.concatenate({"--filename=", d.start_dir, "/"}, a),
-		strings.concatenate({"--file-filter=", d.filter_name, " | *.rle *.RLE"}, a),
+		strings.concatenate({"--file-filter=", d.filter_name, " | ", d.filter_glob}, a),
 		strings.concatenate({"--file-filter=", d.filter_all, " | *"}, a),
 	)
 	if d.mode == .Save do append(&zenity, "--save")
@@ -76,7 +79,7 @@ file_dialog_run :: proc(d: ^File_Dialog) {
 		d.title,
 		d.mode == .Open ? "--getopenfilename" : "--getsavefilename",
 		d.start_dir,
-		strings.concatenate({"*.rle *.RLE|", d.filter_name, "\n*|", d.filter_all}, a),
+		strings.concatenate({d.filter_glob, "|", d.filter_name, "\n*|", d.filter_all}, a),
 	}
 
 	d.status = .Unavailable

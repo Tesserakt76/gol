@@ -15,7 +15,7 @@ Die Welt ist potenziell unendlich: Sie besteht aus Kacheln von 64 × 64 Zellen, 
 - **Ansicht:** Zoomen mit dem Mausrad, Verschieben mit dem Verschiebe-Werkzeug oder mit gedrückter mittlerer Maustaste. Das Gitternetz lässt sich ein- und ausblenden.
 - **Simulation:** Start/Pause, Einzelschritt, Geschwindigkeit von 1 bis 1000 Generationen pro Sekunde, Welt leeren, sichtbaren Ausschnitt zufällig füllen (höchstens 512 × 512 Zellen).
 - **Statusleiste** mit Generation, Population, Zahl der Kacheln, Zellkoordinate unter dem Mauszeiger und aktueller Regel.
-- **Laden und Speichern** im RLE-Format, kompatibel zu Golly, LifeViewer und den Mustersammlungen auf [conwaylife.com](https://conwaylife.com/wiki/).
+- **Laden** von RLE- und Macrocell-Dateien (`.mc`), **Speichern** im RLE-Format. Beide sind kompatibel zu Golly, RLE auch zu LifeViewer und den Mustersammlungen auf [conwaylife.com](https://conwaylife.com/wiki/).
 - **Mehrsprachig:** Deutsch, Englisch, Esperanto, im laufenden Programm umschaltbar.
 
 ## Voraussetzungen
@@ -37,6 +37,7 @@ Die Welt ist potenziell unendlich: Sie besteht aus Kacheln von 64 × 64 Zellen, 
 ```sh
 odin test src/sim   # Simulation (naive Referenz, Gleiter über Kachelgrenzen, Regelwechsel, B0)
 odin test src/rle   # RLE lesen und schreiben
+odin test src/mc    # Macrocell lesen
 ```
 
 ## Bedienung
@@ -50,9 +51,13 @@ odin test src/rle   # RLE lesen und schreiben
 | Regeln, Farben | Knöpfe in der Werkzeugleiste. Die Fenster lassen sich an der Titelleiste verschieben. |
 | Laden, Speichern | Symbole ganz links in der Werkzeugleiste |
 
+Fährst du mit der Maus über „Zeichnen/Verschieben“, zeigt ein Tooltip die Mausbelegung.
+
 Vor dem Laden fragt das Programm nach, ob die bestehende Welt gelöscht werden darf. Gelöscht wird sie erst, wenn du eine gültige Datei gewählt hast. Danach wird die Ansicht auf das geladene Muster ausgerichtet.
 
-## Dateiformat (RLE)
+## Dateiformate
+
+### RLE (Laden und Speichern)
 
 ```
 #C gol 1.0.0
@@ -67,6 +72,24 @@ bo$2bo$3o!
 - Beim Lesen versteht das Programm auch `#P`, die Regelschreibweisen `B3S23` und `23/3` sowie Dateien ohne Kopfzeile. Ein Muster ohne Positionsangabe landet in der Mitte der aktuellen Ansicht.
 - Muster mit B0-Regeln werden abgelehnt.
 
+### Macrocell (nur Laden)
+
+Golly speichert mit diesem Format einen Hashlife-Quadtree. Jede Zeile definiert einen Knoten, nummeriert ab 1:
+
+```
+[M2] (golly 4.2)
+#R B3/S23
+.*$..*$***$
+4 0 0 1 0
+```
+
+- **Blattzeilen** aus `.`, `*` und `$` beschreiben 8 × 8 Zellen.
+- **Zeilen der Form `k nw ne sw se`** beschreiben ein Quadrat mit Kantenlänge 2^k aus vier früher definierten Knoten. `0` steht für ein leeres Viertel.
+- Der letzte Knoten ist die Wurzel. Ihr Mittelpunkt liegt wie in Golly auf dem Ursprung (0, 0).
+- Gleiche Teilbäume stehen nur einmal in der Datei. So passen sehr große Muster in wenig Platz.
+
+gol erkennt das Format an der Kopfzeile `[M2]`. Beim Laden werden die Zellen in die Kachelwelt entpackt. Muster, die mehr als 200.000 Kacheln belegen würden (etwa 320 MB), werden abgelehnt.
+
 Beispielmuster liegen in [`patterns/`](patterns/).
 
 ## Projektaufbau
@@ -80,6 +103,7 @@ src/
   version.odin      Versionsnummer
   sim/              Simulation (Kachelwelt), ohne raylib-Abhängigkeit
   rle/              RLE-Format, ohne raylib-Abhängigkeit
+  mc/               Macrocell-Format (nur Lesen), ohne raylib-Abhängigkeit
 lang/               Sprachdateien (de, en, eo)
 assets/fonts/       DejaVu Sans (mit Lizenz)
 patterns/           Beispielmuster
@@ -98,7 +122,7 @@ Die Kacheln liegen in einer Hashtabelle, Schlüssel ist die Kachelkoordinate. Es
 2. **Gerade → ungerade:** Für jede aktive Kachel zählt das Programm die Nachbarn bitparallel mit einem 4-Bit-Zähler aus Bitebenen, also 64 Zellen pro Zeile in einem Durchgang. Die Randbits kommen aus den Nachbarkacheln. Das Ergebnis wird ins 2-Bit-Format verteilt.
 3. **Ungerade → gerade:** Aus `10` wird `00`, aus `01` wird `11`, und die Belegungsebene wird aktualisiert. Leere Kacheln, die kein Nachbar mehr braucht, wandern in einen Pool zur Wiederverwendung.
 
-Rechnen und Rendern sind getrennt: Die Simulation läuft mit eigener Rate, unabhängig von der Bildrate. Gezeichnet wird jede sichtbare Kachel als eigene 64 × 64-Textur. Eine Textur wird nur neu befüllt, wenn sich die Kachel oder die Farben geändert haben, und nach einer Weile außer Sicht wieder freigegeben.
+Rechnen und Rendern sind getrennt: Die Simulation läuft mit eigener Rate, unabhängig von der Bildrate. Pro Bild rechnet sie höchstens 25 ms. Schafft eine große Welt die eingestellte Geschwindigkeit nicht, wird der Rückstand verworfen, damit das Fenster bedienbar bleibt. Gezeichnet wird jede sichtbare Kachel als eigene 64 × 64-Textur. Eine Textur wird nur neu befüllt, wenn sich die Kachel oder die Farben geändert haben, und nach einer Weile außer Sicht wieder freigegeben.
 
 ## Neue Sprache hinzufügen
 

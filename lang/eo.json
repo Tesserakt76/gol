@@ -45,9 +45,11 @@
 	"msg.error": "Eraro",
 	"err.read": "La dosiero ne legeblis.",
 	"err.write": "La dosiero ne skribeblis.",
-	"err.format": "La dosiero ne estas valida RLE-ŝablono.",
+	"err.format": "La dosiero ne estas valida ŝablono (RLE aŭ Macrocell).",
 	"err.rule": "La regulo de la ŝablono ne estas subtenata.",
 	"err.no_dialog": "Neniu dosierdialogo trovita (necesas zenity aŭ kdialog).",
 	"status.tiles": "Kaheloj",
-	"status.position": "Pozicio"
+	"status.position": "Pozicio",
+	"dlg.filter_patterns": "Ŝablonoj (RLE, Macrocell)",
+	"err.too_large": "La ŝablono estas tro granda por ŝargi."
 }

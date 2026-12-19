@@ -45,9 +45,11 @@
 	"msg.error": "Error",
 	"err.read": "The file could not be read.",
 	"err.write": "The file could not be written.",
-	"err.format": "The file is not a valid RLE pattern.",
+	"err.format": "The file is not a valid pattern (RLE or Macrocell).",
 	"err.rule": "The pattern's rule is not supported.",
 	"err.no_dialog": "No file dialog found (zenity or kdialog is required).",
 	"status.tiles": "Tiles",
-	"status.position": "Position"
+	"status.position": "Position",
+	"dlg.filter_patterns": "Patterns (RLE, Macrocell)",
+	"err.too_large": "The pattern is too large to load."
 }

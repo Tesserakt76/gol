@@ -20,6 +20,32 @@
 <h1>gol – Changelog</h1>
 
 <div class="version">
+	<h2>1.1.0</h2>
+	<div class="meta">2026-12-19 · <span class="tag minor">Minor</span></div>
+
+	<h3>Hinzugefügt</h3>
+	<ul>
+		<li>Laden von Mustern im Macrocell-Format (<code>.mc</code>) von Golly. Das Format speichert einen Hashlife-Quadtree, in dem gleiche Teilbäume nur einmal vorkommen, und eignet sich deshalb besonders für sehr große Muster.
+			<ul>
+				<li>Neues Paket <code>src/mc</code> (unabhängig von raylib) mit Unit-Tests (<code>odin test src/mc</code>).</li>
+				<li>Unterstützt 8×8-Blätter, Knoten der Ebene 1 mit Zellzuständen, beliebig tiefe Bäume (bis Ebene 62), Regel aus <code>#R</code> (B0 wird abgelehnt) und Kommentare.</li>
+				<li>Erkannt wird das Format an der Kopfzeile <code>[M2]</code>, nicht an der Dateiendung.</li>
+				<li>Die Position entspricht der von Golly: Der Ursprung liegt in der Mitte des Wurzelquadrats.</li>
+				<li>Vor dem Laden wird über die gemeinsamen Teilbäume berechnet, wie viele Kacheln das Muster belegen würde. Muster mit mehr als 200.000 Kacheln (etwa 320 MB) werden mit einer Fehlermeldung abgelehnt.</li>
+			</ul>
+		</li>
+		<li>Zeitbudget für die Simulation: Pro Bild wird höchstens 25 ms gerechnet. Schafft eine große Welt die eingestellte Geschwindigkeit nicht, wird der Rückstand verworfen, statt das Fenster einzufrieren.</li>
+	</ul>
+
+	<h3>Geändert</h3>
+	<ul>
+		<li>Der Dateidialog zum Laden zeigt RLE- und Macrocell-Dateien („Muster (RLE, Macrocell)“). Gespeichert wird weiterhin nur RLE.</li>
+		<li>Die Fehlermeldung für ungültige Dateien nennt beide Formate.</li>
+		<li>Der Bedienhinweis zur Maus steht nicht mehr in der Statusleiste, sondern als Tooltip an der Werkzeug-Umschaltung „Zeichnen/Verschieben“. Die Statusleiste hat damit die volle Breite für Generation, Population, Kacheln, Position und Regel.</li>
+	</ul>
+</div>
+
+<div class="version">
 	<h2>1.0.0</h2>
 	<div class="meta">2026-12-19 · <span class="tag major">Major</span></div>
 

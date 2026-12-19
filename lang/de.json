@@ -45,9 +45,11 @@
 	"msg.error": "Fehler",
 	"err.read": "Die Datei konnte nicht gelesen werden.",
 	"err.write": "Die Datei konnte nicht geschrieben werden.",
-	"err.format": "Die Datei ist kein gültiges RLE-Muster.",
+	"err.format": "Die Datei ist kein gültiges Muster (RLE oder Macrocell).",
 	"err.rule": "Die Regel im Muster wird nicht unterstützt.",
 	"err.no_dialog": "Kein Dateidialog gefunden (zenity oder kdialog wird benötigt).",
 	"status.tiles": "Kacheln",
-	"status.position": "Position"
+	"status.position": "Position",
+	"dlg.filter_patterns": "Muster (RLE, Macrocell)",
+	"err.too_large": "Das Muster ist zu groß zum Laden."
 }

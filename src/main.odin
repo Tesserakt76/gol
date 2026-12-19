@@ -6,6 +6,7 @@ import "core:math"
 import "core:path/filepath"
 import "core:strings"
 import rl "vendor:raylib"
+import "mc"
 import "rle"
 import "sim"
 
@@ -26,7 +27,12 @@ ZOOM_STEP     :: 1.15
 GRID_MIN_ZOOM :: 4.0 // darunter wird das Gitter nicht gezeichnet
 
 MAX_STEPS_PER_FRAME :: 2000
+SIM_BUDGET          :: 0.025 // höchstens so viele Sekunden Rechenzeit pro Bild
 TEXTURE_TTL         :: 120 // Bilder, nach denen eine nicht mehr sichtbare Kacheltextur freigegeben wird
+MAX_LOAD_TILES      :: 200_000 // Schutz vor Mustern, die den Speicher sprengen (je Kachel etwa 1,6 KB)
+
+FILTER_OPEN :: "*.rle *.RLE *.mc *.MC"
+FILTER_SAVE :: "*.rle *.RLE"
 
 // Wählbare Geschwindigkeiten in Generationen pro Sekunde.
 SPEEDS := [?]f64{1, 2, 5, 10, 20, 50, 100, 200, 500, 1000}
@@ -217,10 +223,16 @@ tick :: proc(app: ^App) {
 	interval := 1.0 / SPEEDS[app.speed_idx]
 	app.acc += f64(rl.GetFrameTime())
 	steps := 0
+	start := rl.GetTime()
 	for app.acc >= interval && steps < MAX_STEPS_PER_FRAME {
 		sim.step(&app.world, app.rules)
 		app.acc -= interval
 		steps += 1
+		// Große Welten schaffen die eingestellte Rate evtl. nicht: Rückstand verwerfen statt einzufrieren.
+		if rl.GetTime() - start > SIM_BUDGET {
+			app.acc = 0
+			break
+		}
 	}
 	if steps == MAX_STEPS_PER_FRAME do app.acc = 0
 }
@@ -514,7 +526,9 @@ draw_toolbar :: proc(app: ^App) {
 	// Werkzeug
 	w = button_width(app, tr("tool.draw"), tr("tool.pan"))
 	active := c.int(app.tool)
+	rl.GuiSetTooltip(tr("status.help"))
 	rl.GuiToggleGroup({x, y, w, CTRL_H}, fmt.ctprintf("%s;%s", tr("tool.draw"), tr("tool.pan")), &active)
+	rl.GuiSetTooltip(nil)
 	app.tool = Tool(active)
 	x += 2 * w + 2 + 2 * PAD
 
@@ -569,9 +583,7 @@ draw_statusbar :: proc(app: ^App) {
 		tr("status.position"), mc.x, mc.y,
 		tr("status.rule"), rle.rule_string(app.rules),
 	)
-	split := min(text_width(app, info) + 3 * PAD, sw * 0.6)
-	rl.GuiStatusBar({0, y, split, STATUSBAR_H}, info)
-	rl.GuiStatusBar({split, y, sw - split, STATUSBAR_H}, tr("status.help"))
+	rl.GuiStatusBar({0, y, sw, STATUSBAR_H}, info)
 }
 
 // Kontrollkästchen für die Nachbarzahlen first..8 (Spalten bleiben über beide Regeln ausgerichtet).
@@ -683,8 +695,21 @@ request_load :: proc(app: ^App) {
 }
 
 start_file_dialog :: proc(app: ^App, mode: Dialog_Mode) {
-	title := mode == .Open ? tr("dlg.load_title") : tr("dlg.save_title")
-	app.dialog = file_dialog_start(mode, string(title), string(tr("dlg.filter_rle")), string(tr("dlg.filter_all")), app.last_dir)
+	// Laden: RLE und Macrocell; gespeichert wird nur RLE.
+	title, filter_name, filter_glob: cstring
+	if mode == .Open {
+		title, filter_name, filter_glob = tr("dlg.load_title"), tr("dlg.filter_patterns"), FILTER_OPEN
+	} else {
+		title, filter_name, filter_glob = tr("dlg.save_title"), tr("dlg.filter_rle"), FILTER_SAVE
+	}
+	app.dialog = file_dialog_start(
+		mode,
+		string(title),
+		string(filter_name),
+		string(filter_glob),
+		string(tr("dlg.filter_all")),
+		app.last_dir,
+	)
 }
 
 poll_file_dialog :: proc(app: ^App) {
@@ -727,7 +752,7 @@ save_pattern :: proc(app: ^App, path: string) {
 	if !ok do show_error(app, tr("err.write"))
 }
 
-// Löscht die Welt und setzt das Muster an seine gespeicherte Position (#R) oder in die Mitte der Ansicht.
+// Lädt ein Muster (RLE oder Macrocell, erkannt an der Kopfzeile) und ersetzt damit die Welt.
 load_pattern :: proc(app: ^App, path: string) {
 	raw := rl.LoadFileText(strings.clone_to_cstring(path, context.temp_allocator))
 	if raw == nil {
@@ -735,16 +760,25 @@ load_pattern :: proc(app: ^App, path: string) {
 		return
 	}
 	defer rl.UnloadFileText(raw)
+	text := string(cstring(raw))
 
-	p, err := rle.parse(string(cstring(raw)))
+	ok := mc.is_macrocell(text) ? load_macrocell(app, text) : load_rle(app, text)
+	if !ok do return
+	app.running = false
+	if lo, hi, found := sim.bounds(&app.world); found do fit_view(app, lo, hi)
+}
+
+// RLE: Muster an seine gespeicherte Position (#R) oder in die Mitte der Ansicht setzen.
+load_rle :: proc(app: ^App, text: string) -> bool {
+	p, err := rle.parse(text)
 	defer rle.pattern_destroy(&p)
 	switch err {
 	case .Format:
 		show_error(app, tr("err.format"))
-		return
+		return false
 	case .Rule:
 		show_error(app, tr("err.rule"))
-		return
+		return false
 	case .None:
 	}
 
@@ -756,8 +790,31 @@ load_pattern :: proc(app: ^App, path: string) {
 	sim.world_clear(&app.world)
 	for c in p.cells do sim.set_cell(&app.world, origin.x + c.x, origin.y + c.y, .Alive)
 	app.rules = p.rules
-	app.running = false
-	if lo, hi, ok := sim.bounds(&app.world); ok do fit_view(app, lo, hi)
+	return true
+}
+
+// Macrocell: Position wie in Golly (Ursprung in der Mitte des Wurzelquadrats).
+load_macrocell :: proc(app: ^App, text: string) -> bool {
+	m, err := mc.parse(text)
+	defer mc.destroy(&m)
+	switch err {
+	case .Format:
+		show_error(app, tr("err.format"))
+		return false
+	case .Rule:
+		show_error(app, tr("err.rule"))
+		return false
+	case .None:
+	}
+	if mc.tile_count(&m) > MAX_LOAD_TILES {
+		show_error(app, tr("err.too_large"))
+		return false
+	}
+
+	sim.world_clear(&app.world)
+	mc.place(&m, &app.world)
+	app.rules = m.rules
+	return true
 }
 
 draw_modal :: proc(app: ^App) {
